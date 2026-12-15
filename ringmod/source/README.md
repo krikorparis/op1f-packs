@@ -1,0 +1,49 @@
+# ringmod: source
+
+The source of `ringmod.pack` (the effect `the ring`), v0.11 beta (card version 11), by krikorparis.
+
+An emulation of the Moog MF-102 ring modulator (moogerfooger, PCB 11-330D) for the OP-1 field, built with open-field
+(card level 10, base 65's more values). It changes no place of the firmware. For its external carrier it reads OS
+1.7.3's live input block and input kind word (places found by the packs `loopback` and `mictrig`).
+
+| Folder | What |
+|---|---|
+| `pack/` | the pack: `ringmod.cpp` (card, controls, page, tempo-lock controls), `ringmod_dsp.h` (the sound, fixed point, and the tempo lock), `ringmod_tables.h` (made by `gen_tables.py`), `ringmod_page.h` (made by `gen_page.py`, with `gen_eye.py` and `gen_bolt.py`, from Roboto), `ringmod_card.s` (made from `recipe.json` by open-field's `tools/pack_build.py card`), `glue_test.cpp` (the card and page on a computer), `test_dsp.cpp` (the sound, against `v02_ref.cpp` / `test_ref_v02.h`), `test_clock.cpp` (the tempo lock), `cal_drive.cpp` (measures DRIVE's take-back table), `README.md` (the pack in detail) |
+| `ref/` | the floating-point reference model of the circuit (`mf102.c`, `mf102.h`), its measurements (`test.c`) and a WAV renderer (`render.c`) |
+| `pictures/` | the page as the computer renders it |
+
+`pack/README.md` was written in the project it comes from: names there such as PROGRESS.md, `cost_estimate/` and
+`ui_refs/` are that project's and are not in this folder.
+
+## Build
+
+Put `pack/`'s files in an open-field checkout as `mine/ringmod/`, then, in that checkout (with its toolchain set up):
+
+```
+python3 -I tools/pack_build.py build3 --recipe mine/ringmod/recipe.json --profile profiles/op1f-1.7.3.json --out ringmod.pack
+python3 -I tools/pack_build.py check --pack ringmod.pack
+```
+
+The pack code divides only by powers of two (the Blackfin has no divide and no pack is offered libgcc; the tempo lock
+divides with shifts and subtractions, `rm_udiv`): `check`'s `wants:` must name no `___...`, `_mem...` or `_str...`.
+
+## Test on a computer
+
+From `pack/`:
+
+```
+c++ -O2 -std=gnu++11 -Wall -Werror test_dsp.cpp v02_ref.cpp -o test_dsp && ./test_dsp
+c++ -O2 -std=gnu++11 -Wall -Werror test_clock.cpp -o test_clock && ./test_clock
+c++ -std=gnu++11 -O1 -DOP1F_HOST -I<open-field>/module -include glue_prelude.h glue_test.cpp -o glue_test && ./glue_test
+```
+
+v0.11 beta: 32, 35 and 100 checks pass. `python3 gen_tables.py` makes `ringmod_tables.h` again; `python3 gen_page.py`
+makes `ringmod_page.h` again (needs cairocffi, cairosvg, numpy, Pillow and the Roboto variable font; the font's path is
+at the top of `gen_page.py`). The reference model, from `ref/`:
+`cc -O2 -std=c99 mf102.c test.c -o mf102_test -lm && ./mf102_test`.
+
+## Credits
+
+The circuit: Moog's MOOGERFOOGER RING MODULATOR schematic, PCB 11-330D. The live input's places: seajaysec's
+`loopback` (github.com/seajaysec/loopback-op1f) and erhenius's `mictrig` (github.com/erhenius/OP-1F-Mic-Trigger). The
+numerals and labels: Roboto (SIL Open Font License). Built with open-field's card levels and toolchain.

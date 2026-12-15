@@ -1,0 +1,10 @@
+{"changes": [
+  {"version": 11, "date": "2026-12-15", "items": [
+    "First beta, by Krikor.",
+    "Blue click locks the LFO to the tempo: blue steps 1 bar to 1/64; ochre click picks normal, dotted or triplet.",
+    "Shift + blue click sets PHASE RST: FREE, or NOTES (the LFO starts again at each note).",
+    "LFO RATE and FREQ shown in Hz and kHz; DRIVE (shift + red) shown in dB.",
+    "Carrier from the mic, headset mic or line in (grey click); the radio, USB and resampling are not used.",
+    "MIX and DRIVE back on the red knob, bottom right, as the unit's own effects."
+  ]}
+]}
