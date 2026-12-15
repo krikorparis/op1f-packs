@@ -1,0 +1,123 @@
+{
+  "about": "BETA (v0.1.4 beta, by Krikor; for beta testers). gristle (the effect is listed as 'gristleizer'): an emulation of the Gristleizer (Pedal Parts' PCB of 2016, after R. Gwinn's 'Guitar Effects Pedal', Practical Electronics, July 1975) as an effect in the unit's own lists (a sound's shift + T3, and the master's on the mixer). Stereo: one LFO, two audio paths with a FET each. The four knobs are SPEED (blue, 0..8000; on the page the pack steps it by the turn's speed), DEPTH (ochre), BIAS (grey) and MIX (red); on its page, shift + the knobs set the LFO's WAVE (rising ramp, falling ramp, triangle, square), the MODE (VCA / VCF), PHASE RST and HEADROOM (DRIVE's opposite: the level into the pedal), kept with the sound as more values (base 65) with the clock lock's. The pedal's large gain is taken back at the output, measured on the reference model (v0.1.1: VCA at -6 dBFS through the whole path, VCF at -3 dBFS), then a fixed soft clipper. v0.1.2: the FET's gate below -3.5 V and C3 past 4 V (VCF, hot DRIVE) are modelled; SHAPE is shown as the triangle it makes. v0.1.3 (version 4): DEPTH, BIAS, MIX and DRIVE 0..1000, shown 0..100, turned by the pack in fine steps with the turn's speed. v0.1.4 beta (version 5): the SHAPE trimmer is fixed where the triangle rises as long as it falls; a click of the blue knob locks the LFO to the unit's tempo (divisions 1 bar .. 1/64 on SPEED's turns; a click of the red knob while locked steps normal, dotted, triplet); shift + grey turns PHASE RST: free, at the tape's start, on the tape's bars or at each note (it hears the notes for that); shift + grey click sets BIAS clean; SPEED is shown in Hz, BIAS in volts, DRIVE as HEADROOM in dB; the band and the bolt are outlines at low DEPTH and BIAS. It stands on the unit's nitro: a sound saved with it keeps nitro's name and knobs, switched off, and plays dry on a unit without the pack. It changes no place of the firmware.",
+  "name": "gristle",
+  "version": 5,
+  "interface": 1,
+  "build": "build_gristle",
+  "sources": [
+    "mine/gristle/gristle.cpp",
+    "mine/gristle/gristle_card.s"
+  ],
+  "works_with": [],
+  "serves": [],
+  "exports": [],
+  "pictures": [],
+  "card": {
+    "level": 10,
+    "frame": "gristle_frame",
+    "pick": null,
+    "pictures": false,
+    "input": "gristle_input",
+    "asks": [
+      {
+        "kind": "effect",
+        "name": "gristleizer",
+        "rides": "nitro",
+        "mono": false,
+        "tails": false,
+        "wagons": true,
+        "cycles": 80000,
+        "state_bytes": 256,
+        "state_align": 4,
+        "process": "gristle_process",
+        "reset": null,
+        "shown": "gristle_shown",
+        "params": [
+          {
+            "name": "speed",
+            "low": 0,
+            "high": 8000,
+            "start": 3600
+          },
+          {
+            "name": "depth",
+            "low": 0,
+            "high": 1000,
+            "start": 600
+          },
+          {
+            "name": "bias",
+            "low": 0,
+            "high": 1000,
+            "start": 700
+          },
+          {
+            "name": "mix",
+            "low": 0,
+            "high": 1000,
+            "start": 1000
+          }
+        ],
+        "more": [
+          {
+            "name": "wave",
+            "low": 0,
+            "high": 3,
+            "start": 2
+          },
+          {
+            "name": "mode",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "shape",
+            "low": 0,
+            "high": 100,
+            "start": 53
+          },
+          {
+            "name": "drive",
+            "low": 0,
+            "high": 1000,
+            "start": 500
+          },
+          {
+            "name": "lock",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "division",
+            "low": 0,
+            "high": 6,
+            "start": 2
+          },
+          {
+            "name": "group",
+            "low": 0,
+            "high": 2,
+            "start": 0
+          },
+          {
+            "name": "phase",
+            "low": 0,
+            "high": 3,
+            "start": 0
+          }
+        ]
+      },
+      {
+        "kind": "notes",
+        "name": "gristle",
+        "note": "gristle_note"
+      }
+    ]
+  },
+  "marks": [],
+  "named": true,
+  "sum": true,
+  "path": null
+}
