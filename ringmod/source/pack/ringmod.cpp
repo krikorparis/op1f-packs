@@ -55,7 +55,8 @@
 // paints. Nothing logs from the audio thread.
 
 #include "build_r6e_card.h"
-#include "ringmod_dsp.h"
+#define RM_ASM                                            // v0.12: the sound's passes by hand in Blackfin assembly
+#include "ringmod_dsp.h"                                  // (ringmod_chan_bfin.h, gen_rm.py), the same to the bit
 #include "ringmod_page.h"
 
 typedef unsigned int u32;
@@ -857,9 +858,8 @@ extern "C" void ringmod_frame(const Op1fFrame* now) OP1F_NAMED("ringmod_frame");
 extern "C" void ringmod_frame(const Op1fFrame* now) {
     if (!started) {
         started = 1;
-        op1f_log(3, LOG_FILE, 3, "ringmod: version 11 ready (The Ring v0.11 BETA by Krikor: LFO lock to the tempo 1 bar..1/64 "
-                 "normal dotted triplet, PHASE RST FREE/NOTES, Hz on LFO RATE and FREQ, DRIVE in dB; MF-102 ring modulator, stereo, "
-                 "%u bytes of state a place)", (u32)sizeof(RmState));
+        op1f_log(3, LOG_FILE, 3, "ringmod: version 12 ready (The Ring v0.12 BETA by Krikor, %u bytes of state a place: the "
+                 "sound in Blackfin assembly, v0.11's to the bit; LFO lock, PHASE RST, Hz, DRIVE in dB)", (u32)sizeof(RmState));
     }
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
     u32 how = shown_how, where = shown_where;

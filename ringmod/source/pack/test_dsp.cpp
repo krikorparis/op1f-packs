@@ -311,7 +311,7 @@ int main(int argc, char** argv) {
             int one = s.offset == 0 && v.offset == 0;        // the block reads one carrier for both sides
             rm_block(&s, l, r, 64, &v, 0);
             for (int k = 0; k < 64; ++k) {                   // the right carrier as the channel pass saw it
-                int use = one ? s.tc[0][k] : s.tc[1][k];
+                int use = one ? s.tu[0][k] : s.tu[1][k];        // v0.12: RM_AUDIO_LEAK - carrier (the steps are the same)
                 if (!first) { int d = use - prev; d = d < 0 ? -d : d; if (d > worst) worst = d; } prev = use; first = 0; }
         }
         // the carrier itself moves up to 2*pi*200/44100 * 32768 * 1.4 = ~1300 a frame at 200 Hz

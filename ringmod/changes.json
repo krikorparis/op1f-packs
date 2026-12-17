@@ -1,4 +1,8 @@
 {"changes": [
+  {"version": 12, "date": "2026-12-17", "items": [
+    "The sound now runs as hand-written Blackfin assembly: about half the CPU of v11, the same sound sample for sample.",
+    "Nothing changed in the controls or on the page; sounds saved with v11 open as they were."
+  ]},
   {"version": 11, "date": "2026-12-15", "items": [
     "First beta, by Krikor.",
     "Blue click locks the LFO to the tempo: blue steps 1 bar to 1/64; ochre click picks normal, dotted or triplet.",

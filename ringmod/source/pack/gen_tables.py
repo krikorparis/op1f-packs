@@ -13,6 +13,10 @@ N = 512
 w("// tanh(x) in Q15 for x = -4 + i/64, i = 0..512 (argument Q12: index = (x + 16384) >> 6)")
 t = [max(-32767, min(32767, round(math.tanh(-4 + i/64) * 32768))) for i in range(N+1)]
 w("static const short RM_TANH[513] = {" + ",".join(map(str, t)) + "};")
+# v0.12: the same tanh as pairs for the Blackfin channel pass: entry i holds (t[i+1] - t[i]) in its high half and
+# t[i] in its low half, so one 32-bit load gives both (ringmod_chan_bfin.h, rm_chan_bfin)
+w("// v0.12: RM_TANH as pairs, i = 0..511: (RM_TANH[i+1] - RM_TANH[i]) << 16 | (RM_TANH[i] & 0xffff) (the Blackfin pass)")
+w("static const int RM_TANH2[512] = {" + ",".join(str(((t[i+1] - t[i]) << 16) | (t[i] & 0xffff)) for i in range(N)) + "};")
 # exp2 fraction: 2^(i/256) in Q15 (32768..65536), 257 points
 e = [round(2**(i/256) * 32768) for i in range(257)]
 w("// 2^(i/256) in Q15, i = 0..256")
@@ -55,6 +59,8 @@ def tri(x): return 1 - 4*abs(x - 0.5)
 c = [max(-32767, min(32767, round(math.tanh(CAR_K*tri(i/512)) * 32768))) for i in range(513)]
 w("// tanh(1.4 x triangle) in Q15 over one carrier cycle, i = phase >> 23, 513 points (the last = the first)")
 w("static const short RM_CARRIER[513] = {" + ",".join(map(str, c)) + "};")
+w("// v0.12: RM_CARRIER as pairs, i = 0..511: (RM_CARRIER[i+1] - RM_CARRIER[i]) << 16 | (RM_CARRIER[i] & 0xffff) (the Blackfin pass)")
+w("static const int RM_CARRIER2[512] = {" + ",".join(str(((c[i+1] - c[i]) << 16) | (c[i] & 0xffff)) for i in range(512)) + "};")
 fs = 44100
 def hp(fc): return round(math.exp(-2*math.pi*fc/fs) * 32768)
 consts = {

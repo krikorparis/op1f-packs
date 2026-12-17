@@ -31,7 +31,7 @@ op1f_card_ringmod_more:
 .global op1f_card_ringmod
 .type op1f_card_ringmod, STT_OBJECT
 op1f_card_ringmod:
-    .long 0x44524143, 64, 10, 11
+    .long 0x44524143, 64, 10, 12
     .ascii "ringmod"
     .fill 9, 1, 0
     .long ringmod_frame

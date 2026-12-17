@@ -1,6 +1,26 @@
-# ringmod ("The Ring"): the MF-102 ring modulator as an OP-1 field effect (v0.11 BETA by Krikor)
+# ringmod ("The Ring"): the MF-102 ring modulator as an OP-1 field effect (v0.12 BETA by Krikor)
 
-## v0.11 BETA by Krikor (2026-12-15), for the beta testers
+## v0.12 BETA by Krikor (2026-12-17): the sound in Blackfin assembly, about half the CPU
+
+Card version 12; the log says `ringmod: version 12 ready (The Ring v0.12 BETA by Krikor, N bytes of state a place: ...)`.
+**The sound is v0.11's to the bit** (proved in the GNU Blackfin simulator: 2,432,406 samples and 633,600 state words,
+0 differ; details in `bfin_opt/README.md`). Nothing changed on the page or in the controls.
+
+- The channel pass, the carrier pass and the clock lock's division run as hand-written Blackfin assembly
+  (`ringmod_chan_bfin.h`, written by `gen_rm.py`; `ringmod.cpp` defines `RM_ASM`). The C stays as their reference
+  (`rm_channel_c`, `rm_carrier_c`, `rm_udiv_c`) and is what the computer tests run.
+- Simulator cycles a block (v0.11 -> v0.12): mono 17,049 -> 8,108; stereo 30,511 -> 14,428; EXT with DRIVE 100 and a
+  loud input (the worst case) 37,241 -> 20,451 at most; LFO locked 31,847 -> 14,828. Not the unit's numbers: the
+  unit logged v0.11 at 19.6k on average, 28.5k at most.
+- `RmState` grew by 3 words (648 -> 660 bytes, 1,024 asked): which loop the next block takes. `tc` became `tu`
+  (RM_AUDIO_LEAK - carrier, made once for both sides). Tables `RM_TANH2`, `RM_CARRIER2` added (gen_tables.py; the
+  others regenerate identically).
+- "cycles" stays 70,000 until the unit's log gives v0.12's peak (then peak + ~11 %, as docs/level-9.md says).
+- Tests: `glue_test`, `test_clock` 35/35, `test_dsp` (also with the overflow sanitizers): all pass. Blackfin build with
+  open-field's flags (-Wall -Werror): only op1f_* wanted, no division helper, no relocation in the assembly.
+
+
+## v0.11 BETA by Krikor (2026-12-15), for the beta testers (v0.12 keeps all of it)
 
 Card version 11; the log says `ringmod: version 11 ready (The Ring v0.11 BETA by Krikor: ...)`. The testers' sheet is
 `../BETA_NOTES.md`. New on the page (all four kept with the sound as more values, after v0.10's five; a v0.10 sound
@@ -174,6 +194,9 @@ that key for the carrier switch.
 | `glue_test.cpp`, `glue_prelude.h` | Computer test of `ringmod.cpp`, with stand-ins for the base's functions. It writes the page previews |
 
 ## Cost (CPU)
+
+**v0.12:** on the unit the passes below run as hand-written Blackfin assembly, about half v0.11's cycles with the
+same samples: `bfin_opt/README.md` has the proof and the simulator's numbers. The estimates below are v0.2-v0.11's.
 
 How the work is shared between the two sides:
 - **Shared:** the LFO, the drift, the carrier's frequency and phase (one table lookup a frame, two with an offset), and the ramps.

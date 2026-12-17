@@ -41,10 +41,16 @@
 #define RINGMOD_DSP_H
 
 #include "ringmod_tables.h"
+#if defined(__bfin__) && defined(RM_ASM)
+#include "ringmod_chan_bfin.h"                           // v0.12: RM_KSTREAM and the routines (top-level asm): ringmod.cpp only
+extern "C" void rm_chan_bfin(const struct RmChanArgs* a);
+extern "C" unsigned rm_udiv_bfin(unsigned n, unsigned d, int sh);
+extern "C" void rm_car_bfin(struct RmCarArgs* a);
+#endif
 
 typedef unsigned int rm_u32;
 
-enum { RM_FRAMES = 64, RM_MAGIC = 0x4d463131,           // "MF11" (v0.11: the state grew by the clock lock)
+enum { RM_FRAMES = 64, RM_MAGIC = 0x4d463132,           // "MF12" (v0.12: tc became tu, RM_AUDIO_LEAK - carrier)
        RM_SNAP_BLOCKS = 256 };                           // 0.37 s of the same audio on both sides: the right follows the left
 
 struct RmChan {
@@ -74,7 +80,12 @@ struct RmState {
     rm_u32 lk_n, lk_ph;        // the cycle and the place in it, samples Q8 (lk_ph < lk_n)
     rm_u32 lk_notes;           // the notes begun, as last seen (NOTES)
     int lk_div;                // the division that plays (a slower one when the LFO cannot reach it), -1 free
-    int tc[2][RM_FRAMES];      // the carrier pass's output: tanh(carrier), Q15, left and right
+    int tu[2][RM_FRAMES];      // the carrier pass's output, left and right: RM_AUDIO_LEAK - tanh(carrier), Q15 (v0.12:
+                               // the leak taken in the carrier pass, once for both sides; v0.11 kept tanh(carrier))
+    // v0.12: which of the assembly's loops the next block takes (the sound is the same either way, only its cost)
+    rm_u32 rails;              // samples the last block took past the rails (the assembly counts them)
+    rm_u32 rail_n;             // samples the assembly ran in the last block
+    rm_u32 hot;                // 1: the last block ran the loop with the rails inline (DRIVE clipping most samples)
 };
 
 // The knob values and the more values, in the effect's own numbers.
@@ -164,6 +175,7 @@ static inline void rm_start(RmState* s, const RmValues* v) {
     s->lfo = 0;
     s->same = RM_SNAP_BLOCKS;                    // both channels start equal
     s->lk_on = 0; s->lk_key = 0; s->lk_period = 0; s->lk_n = 0; s->lk_ph = 0; s->lk_notes = 0; s->lk_div = -1;
+    s->rails = 0; s->rail_n = 0; s->hot = 0;
 }
 
 // ---------------------------------------------------------------- v0.11: the LFO locked to the unit's tempo
@@ -181,14 +193,27 @@ struct RmClock { int lock, div, group, phase; rm_u32 period, notes; };
 
 // floor((n x 2^sh) / d) for 0 < d < 2^31, the quotient under 2^32, by shifts and subtractions: the Blackfin has no
 // divide, and no pack offers libgcc's (the Gristleizer's gz_udiv). A few a block, only while locked.
-static inline rm_u32 rm_udiv(rm_u32 n, rm_u32 d, int sh) {
+static inline rm_u32 rm_udiv_c(rm_u32 n, rm_u32 d, int sh) {
+    // v0.12: the same steps as v0.11's single loop, in two (n's 32 bits, then sh zeros), no branch on the bit's source
     rm_u32 q = 0, r = 0;
-    for (int i = 31 + sh; i >= 0; --i) {
-        r = (r << 1) | (i >= sh ? (n >> (i - sh)) & 1u : 0u);
+    for (int i = 31; i >= 0; --i) {
+        r = (r << 1) | ((n >> i) & 1u);
+        q <<= 1;
+        if (r >= d) { r -= d; q |= 1u; }
+    }
+    for (int i = 0; i < sh; ++i) {
+        r <<= 1;
         q <<= 1;
         if (r >= d) { r -= d; q |= 1u; }
     }
     return q;
+}
+static inline rm_u32 rm_udiv(rm_u32 n, rm_u32 d, int sh) {
+#if defined(__bfin__) && defined(RM_ASM)
+    return rm_udiv_bfin(n, d, sh);                       // v0.12: the same steps in assembly (ringmod_chan_bfin.h)
+#else
+    return rm_udiv_c(n, d, sh);
+#endif
 }
 
 // A division's cycle (samples, Q8) at `period`: a beat is (period x 3) >> 13 samples, a bar four of them.
@@ -249,10 +274,11 @@ static inline int rm_soft_clip(int y) {
     return y;
 }
 
-// The channel pass: one side's audio (Q1.31, in place) against its carrier tc (Q15).
+// The channel pass: one side's audio (Q1.31, in place) against its carrier tu (RM_AUDIO_LEAK - tanh(carrier), Q15).
+// v0.12: the C reference; on the unit rm_channel runs rm_chan_bfin (ringmod_chan_bfin.h), the same to the bit.
 // f0, f_step: the MIX share and its ramp; g0, g_step: the DRIVE gain and its ramp; c0, c_step: the gain taken back
 // (v0.7) and its ramp; *peak: the LEVEL detector.
-static inline void rm_channel(RmChan* ch, int* audio, const int* tc, rm_u32 frames,
+static inline void rm_channel_c(RmChan* ch, int* audio, const int* tu, rm_u32 frames,
                               int f0, int f_step, int g0, int g_step, int c0, int c_step, int* peak) {
     int in_x1 = ch->in_x1, in_y1 = ch->in_y1, wet_x1 = ch->wet_x1, wet_y1 = ch->wet_y1;
     int dc_x1 = ch->dc_x1, dc_y1 = ch->dc_y1;
@@ -279,7 +305,7 @@ static inline void rm_channel(RmChan* ch, int* audio, const int* tc, rm_u32 fram
         int td = rm_tanh((vd * RM_DRY_ARG) >> 16);
 
         // the ring, the MIX, and the output stage (dry small-signal gain 1, up to ~3 x full scale)
-        int ring = (tw * (RM_AUDIO_LEAK - tc[k])) >> 15;
+        int ring = (tw * tu[k]) >> 15;
         int sum = ((ring * f) >> 15) + ((td * (32768 - f)) >> 15);
         int y = (sum * RM_OUT_GAIN) >> 14;
         y = (y * c) >> 14;                                // v0.7: DRIVE's gain taken back (|y| < 2^17, c <= 2^14)
@@ -297,11 +323,116 @@ static inline void rm_channel(RmChan* ch, int* audio, const int* tc, rm_u32 fram
     *peak = pk;
 }
 
+// v0.12: the channel pass by hand in Blackfin assembly (gen_rm.py -> ringmod_chan_bfin.h), on the unit only. Its
+// argument block; the offsets are the assembly's.
+struct RmChanArgs {
+    RmChan* ch; int* audio; const int* tu; rm_u32 frames;
+    int f0, f_step, g0, g_step, c0, c_step;
+    int* peak; const int* tanh2; rm_u32 ext;
+    int* dup;                  // 0, or the right side to get the same samples (the mono shortcut)
+    rm_u32 hot;                // 1: the loop with the rails inline (no branch); 0: the rails out of line, counted
+    rm_u32 rails;              // out: samples past the rails
+    const int* ks;             // RM_KSTREAM: the constants the loops read in turn
+};
+#if defined(__bfin__) && defined(RM_ASM)
+static_assert(__builtin_offsetof(RmChan, in_x1) == 0 && __builtin_offsetof(RmChan, in_y1) == 4
+              && __builtin_offsetof(RmChan, wet_x1) == 8 && __builtin_offsetof(RmChan, wet_y1) == 12
+              && __builtin_offsetof(RmChan, dc_x1) == 16 && __builtin_offsetof(RmChan, dc_y1) == 20, "RmChan: gen_rm.py's offsets");
+static_assert(__builtin_offsetof(RmChanArgs, frames) == 12 && __builtin_offsetof(RmChanArgs, f0) == 16
+              && __builtin_offsetof(RmChanArgs, c_step) == 36 && __builtin_offsetof(RmChanArgs, peak) == 40
+              && __builtin_offsetof(RmChanArgs, tanh2) == 44 && __builtin_offsetof(RmChanArgs, ext) == 48
+              && __builtin_offsetof(RmChanArgs, dup) == 52 && __builtin_offsetof(RmChanArgs, hot) == 56
+              && __builtin_offsetof(RmChanArgs, rails) == 60 && __builtin_offsetof(RmChanArgs, ks) == 64, "RmChanArgs: gen_rm.py's offsets");
+#endif
+
+// One side's channel pass. ext: tu comes from the live input (up to 32,779: the assembly's EXT loop). dup: 0, or the
+// right side, which gets the same samples (the mono shortcut). The assembly packs f and 32768 - f in the halves of one
+// word, so it runs when every f of the MIX ramp is 1..32767 (all but a ramp ending at MIX 0..5, whose floor step can
+// take f below 1 for a block: then the C). s->hot picks its loop; s->rails, s->rail_n count for the next block's pick.
+static inline void rm_channel(RmState* s, RmChan* ch, int* audio, const int* tu, rm_u32 frames, int ext, int* dup,
+                              int f0, int f_step, int g0, int g_step, int c0, int c_step, int* peak) {
+#if defined(__bfin__) && defined(RM_ASM)
+    if (frames) {
+        int f_end = f0 + (int)(frames - 1u) * f_step;
+        if (f0 >= 1 && f0 <= 32767 && f_end >= 1 && f_end <= 32767) {
+            RmChanArgs a;
+            a.ch = ch; a.audio = audio; a.tu = tu; a.frames = frames;
+            a.f0 = f0; a.f_step = f_step; a.g0 = g0; a.g_step = g_step; a.c0 = c0; a.c_step = c_step;
+            a.peak = peak; a.tanh2 = RM_TANH2; a.ext = (rm_u32)ext;
+            a.dup = dup; a.hot = s->hot; a.rails = 0; a.ks = RM_KSTREAM;
+            rm_chan_bfin(&a);
+            s->rails += a.rails; s->rail_n += frames;
+            return;
+        }
+    }
+#endif
+    (void)s; (void)ext;
+    rm_channel_c(ch, audio, tu, frames, f0, f_step, g0, g_step, c0, c_step, peak);
+    if (dup) for (rm_u32 k = 0; k < frames; ++k) dup[k] = audio[k];
+}
+
+// v0.12: the assembly's loop for this block, from the last: the hot loop (the rails inline: ~23 cycles more a sample)
+// while at least 7/16 of the last block's samples went past the rails (out of line each costs ~46 more). Only the cost
+// changes, never the sound.
+static inline void rm_pick_loop(RmState* s) {
+    s->hot = (s->rail_n && s->rails * 16u >= s->rail_n * 7u) ? 1u : 0u;
+    s->rails = 0; s->rail_n = 0;
+}
+
 static inline int rm_same(const int* a, const int* b, rm_u32 n) {
     if (a == b) return 1;
     int d = 0;
     for (rm_u32 k = 0; k < n; ++k) d |= a[k] ^ b[k];  // no early exit: the same time whatever the audio
     return d == 0;
+}
+
+// v0.12: the carrier pass. rm_carrier_c is the reference; on the unit rm_car_bfin (ringmod_chan_bfin.h) does the same
+// to the bit. mode 0: the internal carrier, one side; 1: both sides, the right OFFSET (off ramping by off_step); 2: the
+// live input's stereo words (phase, c_inc, off then left as they are).
+struct RmCarArgs {
+    int* tu0; int* tu1; rm_u32 frames;
+    rm_u32 phase, c_inc; int inc_step; rm_u32 off; int off_step;
+    const int* car2; const int* tanh2; const int* ext; rm_u32 mode;
+};
+#if defined(__bfin__) && defined(RM_ASM)
+static_assert(__builtin_offsetof(RmCarArgs, phase) == 12 && __builtin_offsetof(RmCarArgs, off) == 24
+              && __builtin_offsetof(RmCarArgs, car2) == 32 && __builtin_offsetof(RmCarArgs, ext) == 40
+              && __builtin_offsetof(RmCarArgs, mode) == 44, "RmCarArgs: gen_rm.py's offsets");
+#endif
+static inline void rm_carrier_c(RmCarArgs* a) {
+    int* tc0 = a->tu0;
+    int* tc1 = a->tu1;
+    const int* ext = a->ext;
+    rm_u32 phase = a->phase, c_inc = a->c_inc, off = a->off;
+    if (a->mode == 2) {
+        for (rm_u32 k = 0; k < a->frames; ++k) {
+            tc0[k] = RM_AUDIO_LEAK - rm_tanh(((ext[2 * k] >> 16) * RM_EXT_ARG) >> 16);
+            tc1[k] = RM_AUDIO_LEAK - rm_tanh(((ext[2 * k + 1] >> 16) * RM_EXT_ARG) >> 16);
+        }
+        return;
+    }
+    if (a->mode == 0) {
+        for (rm_u32 k = 0; k < a->frames; ++k) {
+            tc0[k] = RM_AUDIO_LEAK - rm_carrier(phase);
+            phase += c_inc;
+            c_inc += (rm_u32)a->inc_step;
+        }
+    } else {
+        for (rm_u32 k = 0; k < a->frames; ++k) {
+            tc0[k] = RM_AUDIO_LEAK - rm_carrier(phase);
+            tc1[k] = RM_AUDIO_LEAK - rm_carrier(phase + off);
+            phase += c_inc;
+            c_inc += (rm_u32)a->inc_step;
+            off += (rm_u32)a->off_step;
+        }
+    }
+    a->phase = phase; a->c_inc = c_inc; a->off = off;
+}
+static inline void rm_carrier_pass(RmCarArgs* a) {
+#if defined(__bfin__) && defined(RM_ASM)
+    if (a->frames) { a->car2 = RM_CARRIER2; a->tanh2 = RM_TANH2; rm_car_bfin(a); return; }
+#endif
+    rm_carrier_c(a);
 }
 
 // One block of up to 64 frames of Q1.31 stereo audio, in place. `ext`: the external carrier, interleaved stereo Q1.31
@@ -344,33 +475,28 @@ static inline void rm_block_clock(RmState* s, int* left, int* right, rm_u32 fram
     int peak = 0;                                          // this block's own peak (v0.9: kept apart for the page)
 
     // ---- carrier pass (shared)
-    int* tc0 = s->tc[0];
-    int* tc1 = s->tc[1];
+    int* tc0 = s->tu[0];
+    int* tc1 = s->tu[1];
     int one_carrier;
+    RmCarArgs ca;                                          // v0.12: the pass by itself (rm_carrier_pass)
+    ca.tu0 = tc0; ca.tu1 = tc1; ca.frames = frames; ca.phase = phase; ca.c_inc = c_inc; ca.inc_step = inc_step;
+    ca.off = off; ca.off_step = off_step; ca.car2 = 0; ca.tanh2 = 0; ca.ext = ext;
     if (ext) {
-        for (rm_u32 k = 0; k < frames; ++k) {
-            tc0[k] = rm_tanh(((ext[2 * k] >> 16) * RM_EXT_ARG) >> 16);
-            tc1[k] = rm_tanh(((ext[2 * k + 1] >> 16) * RM_EXT_ARG) >> 16);
-        }
+        ca.mode = 2;
+        rm_carrier_pass(&ca);
         one_carrier = 0;
         // the oscillator keeps turning unheard, so that it comes back in step
         phase += c_inc * frames + (rm_u32)inc_step * ((frames * (frames - 1)) >> 1);
         off = off_to;
     } else if (off == 0 && off_to == 0) {
-        for (rm_u32 k = 0; k < frames; ++k) {
-            tc0[k] = rm_carrier(phase);
-            phase += c_inc;
-            c_inc += (rm_u32)inc_step;
-        }
+        ca.mode = 0;
+        rm_carrier_pass(&ca);
+        phase = ca.phase; c_inc = ca.c_inc;
         one_carrier = 1;
     } else {
-        for (rm_u32 k = 0; k < frames; ++k) {
-            tc0[k] = rm_carrier(phase);
-            tc1[k] = rm_carrier(phase + off);
-            phase += c_inc;
-            c_inc += (rm_u32)inc_step;
-            off += (rm_u32)off_step;
-        }
+        ca.mode = 1;
+        rm_carrier_pass(&ca);
+        phase = ca.phase; c_inc = ca.c_inc;
         one_carrier = 0;
         off = off_to;
     }
@@ -380,18 +506,19 @@ static inline void rm_block_clock(RmState* s, int* left, int* right, rm_u32 fram
     if (one_carrier && mono_audio) {
         if (s->same < (rm_u32)RM_SNAP_BLOCKS) {
             ++s->same;                                    // still settling: both sides, so the right has no jump
-            rm_channel(&s->ch[0], left, tc0, frames, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
-            rm_channel(&s->ch[1], right, tc0, frames, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
+            rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
+            rm_channel(s, &s->ch[1], right, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
             if (s->same == (rm_u32)RM_SNAP_BLOCKS) rm_copy_chan(&s->ch[1], &s->ch[0]);
         } else {
-            rm_channel(&s->ch[0], left, tc0, frames, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
+            rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, right != left ? right : 0, s->mix_f, f_step, s->drive_g,
+                       g_step, s->comp_c, c_step, &peak);          // v0.12: the right side written by the same pass
             rm_copy_chan(&s->ch[1], &s->ch[0]);
-            if (right != left) for (rm_u32 k = 0; k < frames; ++k) right[k] = left[k];
         }
     } else {
         s->same = 0;
-        rm_channel(&s->ch[0], left, tc0, frames, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
-        rm_channel(&s->ch[1], right, one_carrier ? tc0 : tc1, frames, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
+        rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
+        rm_channel(s, &s->ch[1], right, one_carrier ? tc0 : tc1, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step,
+                   s->comp_c, c_step, &peak);
     }
 
     s->c_phase = phase;
@@ -399,6 +526,7 @@ static inline void rm_block_clock(RmState* s, int* left, int* right, rm_u32 fram
     s->offset = off;
     s->mix_f = f_to; s->drive_g = g_to; s->comp_c = c_to;
     s->hit = peak;
+    rm_pick_loop(s);
     int held = rm_mulq15(s->peak, 32667);                  // 64 frames of the 0.47 s release
     s->peak = peak > held ? peak : held;
 }
