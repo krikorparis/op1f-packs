@@ -63,20 +63,14 @@ int main(int argc, char** argv) {
     fprintf(out, "enum {\n");
     fprintf(out, "  GZ_R4558_HI = %ld, GZ_R4558_LO = %ld, GZ_TL_HI = %ld, GZ_TL_LO = %ld, GZ_KNEE = %ld,\n",
             Q24(R4558_HI), Q24(R4558_LO), Q24(TL_HI), Q24(TL_LO), Q24(KNEE));
-    fprintf(out, "  GZ_A_HP = %ld, GZ_B_HP = %ld,                       // C1/R1 high-pass, Q30\n",
-            Q30((2 * GZ_FS) / (2 * GZ_FS + wc)), Q30((2 * GZ_FS - wc) / (2 * GZ_FS + wc)));
-    fprintf(out, "  GZ_VCA_DIV = %ld,                                  // R9 / (R4 + R9), Q30\n", Q30(R9 / (R4 + R9)));
     // the band-pass's node X and C3 live in Q27 (8 x finer than Q24: node X stays within millivolts of IC2B's input)
-    fprintf(out, "  GZ_A0 = %ld, GZ_B3 = %ld, GZ_B2 = %ld,             // D = Vx - S3 (Q27) from Vp, S3 (Q27), S2 (Q24); Q30\n",
-            Q30(8 / (R4 * g_lin)), Q30((1 / R4 + G2) / g_lin), Q30(8 * G2 / g_lin));
-    fprintf(out, "  GZ_K_INT = %d, GZ_K_FRAC = %ld,                    // O (Q24) = -D (Q27) x R10 x 2 C3 / T / 8 = %.5f\n", (int)floor(K / 8), Q30(K / 8 - floor(K / 8)), K / 8);
+    // v0.1.5: only the constants the pack reads (the Q30 forms GZ_A_HP, GZ_B_HP, GZ_VCA_DIV, GZ_A0, GZ_B3, GZ_B2,
+    // GZ_K_FRAC, GZ_AD_BETA, GZ_A_DC, GZ_K_C4R6 and GZ_RB_VCA, GZ_LAMBDA, GZ_DEPTH_K, GZ_RECIP are no longer written)
+    fprintf(out, "  GZ_K_INT = %d,                                      // O (Q24) = -D (Q27) x R10 x 2 C3 / T / 8 = %.5f\n", (int)floor(K / 8), K / 8);
     // v0.1.2 (item c): no tables / constants for IC2B held at a rail any more (the pack keeps the linear step)
-    fprintf(out, "  GZ_RB_VCA = %ld,                                    // Rth x beta of node X (VCA), Q24\n",
-            Q24(R4 * R9 / (R4 + R9) * FET_BETA));
-    fprintf(out, "  GZ_AD_BETA = %ld, GZ_LAMBDA = %ld, GZ_VTO = %ld, GZ_VGJ = %ld, // FET: (1/g) x beta, Q30\n",
-            Q30(FET_BETA / g_lin), Q30(FET_LAMBDA), Q24(FET_VTO), Q24(VGJ));
+    fprintf(out, "  GZ_VTO = %ld, GZ_VGJ = %ld,                         // FET: pinch-off, the gate's junction\n",
+            Q24(FET_VTO), Q24(VGJ));
     fprintf(out, "  GZ_MISMATCH = %ld, GZ_VD1 = %ld,\n", Q24(MISMATCH_V), Q24(VD1));
-    fprintf(out, "  GZ_A_DC = %ld,                                      // output DC blocker, 5 Hz\n", Q30(1 - 2 * M_PI * 5.0 / GZ_FS));
     // LFO
     double thr_up = -TL_LO * R15 / R16, thr_dn = -TL_HI * R15 / R16;
     double reset = ((TL_HI - VD2 - VOS_IC3A) / R11) / C6 * T;
@@ -90,13 +84,13 @@ int main(int argc, char** argv) {
     fprintf(out, "  GZ_DC_E = %ld,                                       // 1 - a of the DC blocker, Q15 << 10\n", lrint(2 * M_PI * 5.0 / GZ_FS * 33554432.0));
     fprintf(out, "  GZ_VCA_DIV15 = %ld,                                  // R9 / (R4 + R9), Q15\n", lrint(R9 / (R4 + R9) * 32768));
     fprintf(out, "  GZ_AD_BETA22 = %ld,                                  // beta / g, Q15 << 7\n", lrint(FET_BETA / g_lin * 4194304.0));
-    fprintf(out, "  GZ_A0_22 = %ld, GZ_B3_22 = %ld, GZ_B2_19 = %ld,      // GZ_A0, GZ_B3 in Q15 << 7; GZ_B2 in Q15 << 4\n",
+    fprintf(out, "  GZ_A0_22 = %ld, GZ_B3_22 = %ld, GZ_B2_19 = %ld,      // D = Vx - S3 (Q27) from Vp, S3 (Q27), S2 (Q24): Q15 << 7, << 7, << 4\n",
             lrint(8 / (R4 * g_lin) * 4194304.0), lrint((1 / R4 + G2) / g_lin * 4194304.0), lrint(8 * G2 / g_lin * 524288.0));
-    fprintf(out, "  GZ_K_FRAC15 = %ld,                                   // GZ_K_FRAC in Q15\n", lrint((K / 8 - floor(K / 8)) * 32768));
+    fprintf(out, "  GZ_K_FRAC15 = %ld,                                   // O's coefficient past GZ_K_INT, Q15\n", lrint((K / 8 - floor(K / 8)) * 32768));
     fprintf(out, "  GZ_SQ_HI = %ld, GZ_SQ_LO = %ld,                      // IC3C's rails through R28 into DEPTH\n",
             Q24(TL_HI * P_DEPTH / (R28 + P_DEPTH)), Q24(TL_LO * P_DEPTH / (R28 + P_DEPTH)));
-    fprintf(out, "  GZ_K_C4R6 = %ld, GZ_K_C5R6 = %ld, GZ_K_I5 = %ld,     // the control network, a sample\n",
-            Q30(T / (C4 * R6)), Q30(T / (C5 * R6)), Q24(I_R5 / C5 * T));
+    fprintf(out, "  GZ_K_C5R6 = %ld, GZ_K_I5 = %ld,                      // the control network, a sample\n",
+            Q30(T / (C5 * R6)), Q24(I_R5 / C5 * T));
     fprintf(out, "};\n\n");
 
     // ---------------- tanh: knee shapes
@@ -185,9 +179,8 @@ int main(int argc, char** argv) {
         arr_i32("GZ_BIAS_WD", wd, 1001, "BIAS: the DEPTH wiper's share of the control node at DC (take-back only), Q30");
     }
     {
-        long kd[101], dd[101];
-        for (int i = 0; i <= 100; ++i) { double d = i / 100.0, rw = P_DEPTH * d * (1 - d); kd[i] = Q30(T / (C4 * (R7 + rw))); dd[i] = Q30(d); }
-        arr_i32("GZ_DEPTH_K", kd, 101, "DEPTH 0..100: T / (C4 (R7 + the wiper's resistance)), Q30");
+        long dd[101];
+        for (int i = 0; i <= 100; ++i) { double d = i / 100.0; dd[i] = Q30(d); }
         long wv[101], dec[101];
         for (int i = 0; i <= 100; ++i) { double d = i / 100.0, rw = P_DEPTH * d * (1 - d), gd = 1 / (R7 + rw), gs = gd + 1 / R6;
             wv[i] = Q30(gd / gs); dec[i] = Q30(exp(-4 * T * gs / C4)); }
@@ -237,7 +230,6 @@ int main(int argc, char** argv) {
         arr_i32("GZ_OUT_LG_VCF", lg[1], 101, "DRIVE: VCF wet volts to full scale with the measured gain taken back, log2 Q16");
     }
     { long v[257]; for (int i = 0; i <= 256; ++i) v[i] = Q30(pow(2, i / 256.0) / 2); arr_i32("GZ_EXP2", v, 257, "2^(i/256) / 2, Q30"); }
-    { long v[257]; for (int i = 0; i <= 256; ++i) v[i] = Q30(1.0 / (1.0 + i / 256.0)); arr_i32("GZ_RECIP", v, 257, "1 / (1 + i/256), Q30"); }
     fprintf(out, "\n#endif\n");
     fclose(out);
     return 0;

@@ -31,7 +31,7 @@ op1f_card_gristle_more:
 .global op1f_card_gristle
 .type op1f_card_gristle, STT_OBJECT
 op1f_card_gristle:
-    .long 0x44524143, 64, 10, 5
+    .long 0x44524143, 64, 10, 6
     .ascii "gristle"
     .fill 9, 1, 0
     .long gristle_frame

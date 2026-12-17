@@ -21,11 +21,6 @@
 
 #include "gristle_tables.h"
 
-// Newton steps after the tables' guess of node X (VCA mode). See the README's CPU section.
-#ifndef GZ_NEWTON_VCA
-#define GZ_NEWTON_VCA 0
-#endif
-
 typedef unsigned int gz_u32;
 
 enum { GZ_FRAMES = 64, GZ_MAGIC = 0x47523031 };     // "GR01"
@@ -204,56 +199,6 @@ static inline int gz_ratio(const short* t, int vth, int vgc, int rows_log2, int 
     return x0 + (((x1 - x0) * fg) >> 8);
 }
 
-// 1 / y for y (Q24) from 1 to 128, Q30.
-static inline int gz_recip(int y) {
-    int sh = 0;
-    while (y >= (2 << 24) && sh < 7) { y >>= 1; ++sh; }
-    int u = gz_clamp(y - (1 << 24), 0, (1 << 24) - 1);
-    int i = u >> 16, f = (u >> 8) & 255;
-    int r = GZ_RECIP[i] + (((GZ_RECIP[i + 1] - GZ_RECIP[i]) * f) >> 8);
-    return r >> sh;
-}
-
-// The FET for the Newton steps of node X (volts, Q24): rid = Rth x Id, rgd = Rth x dId/dVx, rb = Rth x beta (Q24).
-static inline void gz_fet_newton(int vx, int vgc, int rb, int* rid, int* rgd) {
-    int vg = vgc, follows = 0;
-    if (vg > GZ_VGJ) vg = GZ_VGJ;                // gate-source junction
-    if (vg > vx + GZ_VGJ) { vg = vx + GZ_VGJ; follows = 1; }   // gate-drain junction: the gate follows the drain
-    int vgs, vds, neg;
-    if (vx >= 0) { vgs = vg; vds = vx; neg = 0; } else { vgs = vg - vx; vds = -vx; neg = 1; }
-    int vov = vgs - GZ_VTO;
-    if (vov <= -(1 << 23)) { *rid = 0; *rgd = 0; return; }      // pinched off
-    if (vov < (1 << 23)) {
-        int u = vov + (1 << 23);
-        int i = u >> 17, f = (u >> 9) & 255;
-        vov = GZ_SOFTPLUS[i] + (((GZ_SOFTPLUS[i + 1] - GZ_SOFTPLUS[i]) * f) >> 8);
-    }
-    vds = vds > (12 << 24) ? (12 << 24) : vds;
-    int p, dds, dov;                             // p (V^2) and its slopes against Vds and against the overdrive (V)
-    if (vds < vov) { p = gz_mul24(vds, 2 * vov - vds); dds = 2 * (vov - vds); dov = 2 * vds; }
-    else { p = gz_mul24(vov, vov); dds = 0; dov = 2 * vov; }
-    p = p > (10 << 24) ? (10 << 24) : p;
-    p += gz_mul24(p, gz_mul30(vds, GZ_LAMBDA));
-    int gd = dds + (neg && !follows ? dov : 0);  // below 0 V the drain is the source: the overdrive grows with it
-    gd = gd > (11 << 24) ? (11 << 24) : gd;
-    int r = gz_mul24(p, rb);
-    *rid = neg ? -r : r;
-    *rgd = gz_mul24(gd, rb);
-}
-
-// Node X with a source vth behind Rth and the FET to ground: the table's guess, then two Newton steps.
-static inline int gz_node(int vth, int vgc, const short* table, int rows_log2, int fine, int rb, int newton, const short* tlo) {
-    int vx = gz_mulq15(vth, gz_ratio(table, vth, vgc, rows_log2, fine, tlo));
-    int lo = vth < 0 ? vth : 0, hi = vth < 0 ? 0 : vth;
-    for (int it = 0; it < newton; ++it) {
-        int rid, rgd;
-        gz_fet_newton(vx, vgc, rb, &rid, &rgd);
-        int f = gz_clamp(vth - vx - rid, -(32 << 24), 32 << 24);
-        vx = gz_clamp(vx + gz_mul30(f, gz_recip((1 << 24) + rgd)), lo, hi);
-    }
-    return vx;
-}
-
 // 2^(lg / 65536) as a mantissa (Q30, 0.5 .. 1) and a shift.
 static inline void gz_exp2(int lg, int* mant, int* shift) {
     int n = lg >> 16;                            // floor
@@ -395,7 +340,8 @@ static inline int gz_audio(GzChan* ch, int vin, int vgc, int mode, int* past) {
     int o;
     if (mode == GZ_MODE_VCA) {
         int vth = gz_mulq15(vp, GZ_VCA_DIV15);
-        int vx = gz_node(vth, vgc, GZ_RATIO_VCA, GZ_VCA_ROWS == 64 ? 6 : 5, 1, GZ_RB_VCA, GZ_NEWTON_VCA, GZ_RATIO_VCA_LO);
+        // node X: the table's ratio (v0.1.5: gz_node's Newton steps, never taken since v0.1, removed with gz_fet_newton)
+        int vx = gz_mulq15(vth, gz_ratio(GZ_RATIO_VCA, vth, vgc, GZ_VCA_ROWS == 64 ? 6 : 5, 1, GZ_RATIO_VCA_LO));
         o = gz_sat(-10 * vx, GZ_R4558_HI, GZ_R4558_LO, past);  // |vx| <= |vth| (the ratio is at most 1)
     } else {
         // the multiple-feedback band-pass, trapezoidal: s3 (C3's history, volts, Q27), s2 (C2's, Q24)
@@ -532,6 +478,96 @@ static inline int gz_lock_block(GzState* s, const GzClock* c) {
     return 1;
 }
 
+// v0.1.5: the block's frames, apart from its setup. GzLoop holds what the frame loop reads and moves on; gz_frames_c
+// is the reference (the C of v0.1.4, unchanged), gz_frames_vca / gz_frames_vcf the Blackfin assembly of the same steps
+// (gristle_bfin.h, written by opt/asm/gen_bfin.py; built with GZ_ASM on the unit). The offsets are the assembly's.
+// v0.1.5: the constants the assembly reads (gristle_bfin.h; the offsets are gen_bfin.py's K, 4 bytes each). The first
+// 16 words (offsets up to 60, the reach of a load in a parallel slot): those of every sample.
+static const int GZ_ASM_K[] = {
+    GZ_R4558_HI - GZ_KNEE, GZ_R4558_LO + GZ_KNEE, 4 << 24, -(4 << 24),             // 0 HIK, 4 LOK, 8 V4, 12 NV4
+    (GZ_HP_EB << 16) | GZ_HP_EA, (GZ_DC_E << 16) | GZ_VCA_DIV15,                    // 16 HP, 20 M1
+    14680064, -14680064, 1 << 29, -(1 << 29), 0, GZ_NV_VCA,                        // 24 CLIP, 28 NCLIP, 32 Y29, 36 NY29, 40 ZERO, 44 NV
+    -(1 << 25), -(10 << 27), -(5 << 27), -(24 << 24),                              // 48 ND25, 52 NV10Q27, 56 NV5Q27, 60 NV24
+    GZ_MISMATCH, GZ_TANH[256] >> 2, GZ_TANH[256] >> 3,                              // 64 MIS, 68 T2, 72 T3
+    9 << 24, 6 << 24, 8 << 24, 10 << 24, 7 << 23, (4 << 24) - 1, (5 << 23) - 1, -(7 << 23),
+                                // the VCA's node: 76 A9, 80 V6, 84 A8, 88 A10, 92 H7, 96 BMAX, 100 BLMAX, 104 VLO
+    (GZ_B3_22 << 16) | GZ_A0_22, (GZ_AD_BETA22 << 16) | GZ_B2_19, GZ_K_FRAC15, GZ_VGJ, GZ_VTO, 1 << 23, 12 << 24,
+    1 << 27, 1 << 25, 10 << 27, 5 << 27, 24 << 24,
+                                // the VCF's: 108 F1, 112 F2, 116 F3, 120 VGJ, 124 VTO, 128 SL, 132 V12, 136 Q27, 140 D25,
+                                // 144 V10Q27, 148 V5Q27, 152 V24
+    GZ_THR_UP, GZ_THR_DN, GZ_RESET, GZ_RAMP_TO_Q2, 7 << 24, 14 << 24, GZ_A_TRI,  // 156 THRUP, 160 THRDN, 164 RESET, 168 RQ2, 172 V7, 176 V14, 180 ATRI
+    GZ_TL_HI - GZ_KNEE, GZ_TL_LO + GZ_KNEE, GZ_SQ_HI, GZ_SQ_LO,                  // 184 TLHIK, 188 TLLOK, 192 SQHI, 196 SQLO
+    4 * GZ_K_C5R6, 4 * GZ_K_I5, GZ_VD1, GZ_THR_UP - GZ_THR_DN,                   // 200 C5R6X4, 204 I5X4, 208 VD1, 212 SPAN
+};
+
+struct GzLoop {
+    int vgc, vgc_step;         // 0, 4: the gate control, and its step a frame (set at each LFO step)
+    int mix, mix_step;         // 8, 12
+    int vfs15, vfs_step;       // 16, 20
+    int mant15, lim, nlim, sha;   // 24 .. 36: the assembly's gz_scale: mant >> 15; m clamped to +/-lim, shifted by sha
+    int pk, past;              // 40, 44: out: the peak, the samples past a knee
+    const short* ratio; const short* ratio_lo;   // 48, 52
+    int one15;                 // 56: 32768
+    int* left; int* right;     // 60, 64
+    int frames;                // 68
+    int locked;                // 72: the LFO's step: gz_lock_step (1) or gz_lfo_step (0)
+    int mant, shift;           // 76, 80: the take-back (gz_exp2)
+    int up, wave, vshp, wv, dec, dd, vb, kb4;   // 84 .. 112: the LFO's
+    const int* k;              // 116: the assembly's constants (GZ_ASM_K)
+    const int* tanh; const int* softplus; const int* tri;   // 120, 124, 128
+};
+
+static inline void gz_frames_c(GzState* s, GzLoop* a, int mode) {
+    int* left = a->left; int* right = a->right;
+    gz_u32 frames = (gz_u32)a->frames;
+    int vgc = a->vgc, vgc_step = a->vgc_step, mix = a->mix, mix_step = a->mix_step, vfs15 = a->vfs15, vfs_step = a->vfs_step;
+    int mant = a->mant, shift = a->shift, pk = a->pk, past = a->past;
+    int up = a->up, wave = a->wave, vshp = a->vshp, wv = a->wv, dec = a->dec, dd = a->dd, vb = a->vb, kb4 = a->kb4;
+    for (gz_u32 k = 0; k < frames; ++k) {
+        if ((k & 3) == 0) {                                        // the LFO's step; the gate moves on in between
+            int to = a->locked ? gz_lock_step(s, wave, vshp, wv, dec, dd, vb, kb4) : gz_lfo_step(s, up, wave, vshp, wv, dec, dd, vb, kb4);
+            vgc_step = (to - vgc) >> 2;
+        }
+        vgc += vgc_step;
+        for (int c = 0; c < 2; ++c) {
+            int* buf = c ? right : left;
+            int x = buf[k] >> 7;                                   // Q24 of full scale
+            int vin = gz_mulq15(x, vfs15) * 4;
+            int yd = gz_audio(&s->ch[c], vin, c ? vgc - GZ_MISMATCH : vgc, mode, &past);
+            int y = gz_scale(yd, mant, shift);
+            int ay = y < 0 ? -y : y;
+            if (ay > pk) pk = ay;
+            int out = mix == 32768 ? y : gz_mulq15(x, 32768 - mix) + gz_mulq15(y, mix);
+            buf[k] = (int)((gz_u32)gz_out_clip(out) << 7);         // |x| <= 1 and |y| <= 4 full scale: no clamp
+        }
+        mix += mix_step;
+        vfs15 += vfs_step;
+    }
+    a->vgc = vgc; a->vgc_step = vgc_step; a->mix = mix; a->vfs15 = vfs15; a->pk = pk; a->past = past;
+}
+
+#if defined(GZ_ASM)
+extern "C" void gz_frames_vca(GzState* s, GzLoop* a);
+extern "C" void gz_frames_vcf(GzState* s, GzLoop* a);
+// the offsets gen_bfin.py writes into the assembly (its GzLoop, GzState and GzChan numbers)
+#define GZ_AT(t, f) __builtin_offsetof(t, f)
+static_assert(GZ_AT(GzLoop, vgc) == 0 && GZ_AT(GzLoop, vgc_step) == 4 && GZ_AT(GzLoop, mix) == 8 && GZ_AT(GzLoop, mix_step) == 12
+              && GZ_AT(GzLoop, vfs15) == 16 && GZ_AT(GzLoop, vfs_step) == 20 && GZ_AT(GzLoop, mant15) == 24 && GZ_AT(GzLoop, lim) == 28
+              && GZ_AT(GzLoop, nlim) == 32 && GZ_AT(GzLoop, sha) == 36 && GZ_AT(GzLoop, pk) == 40 && GZ_AT(GzLoop, past) == 44
+              && GZ_AT(GzLoop, ratio) == 48 && GZ_AT(GzLoop, ratio_lo) == 52 && GZ_AT(GzLoop, one15) == 56 && GZ_AT(GzLoop, left) == 60
+              && GZ_AT(GzLoop, right) == 64 && GZ_AT(GzLoop, frames) == 68 && GZ_AT(GzLoop, locked) == 72 && GZ_AT(GzLoop, up) == 84
+              && GZ_AT(GzLoop, wave) == 88 && GZ_AT(GzLoop, vshp) == 92 && GZ_AT(GzLoop, wv) == 96 && GZ_AT(GzLoop, dec) == 100
+              && GZ_AT(GzLoop, dd) == 104 && GZ_AT(GzLoop, vb) == 108 && GZ_AT(GzLoop, kb4) == 112 && GZ_AT(GzLoop, k) == 116
+              && GZ_AT(GzLoop, tanh) == 120 && GZ_AT(GzLoop, softplus) == 124 && GZ_AT(GzLoop, tri) == 128, "GzLoop as gen_bfin.py has it");
+static_assert(GZ_AT(GzState, ch) == 4 && sizeof(GzChan) == 24 && GZ_AT(GzChan, hp_x1) == 0 && GZ_AT(GzChan, hp_y1) == 4
+              && GZ_AT(GzChan, s3) == 8 && GZ_AT(GzChan, s2) == 12 && GZ_AT(GzChan, dc_x1) == 16 && GZ_AT(GzChan, dc_y1) == 20
+              && GZ_AT(GzState, ramp) == 52 && GZ_AT(GzState, hi) == 56 && GZ_AT(GzState, tri) == 60 && GZ_AT(GzState, cy) == 64
+              && GZ_AT(GzState, cz) == 68 && GZ_AT(GzState, lfo) == 72 && GZ_AT(GzState, lk_ph) == 108 && GZ_AT(GzState, lk_n) == 112
+              && GZ_AT(GzState, lk_rise) == 116 && GZ_AT(GzState, lk_up) == 120 && GZ_AT(GzState, lk_fall) == 124, "GzState as gen_bfin.py has it");
+static_assert(sizeof(GZ_ASM_K) == 216, "GZ_ASM_K as gen_bfin.py has it");
+#undef GZ_AT
+#endif
+
 // One block of up to 64 frames of Q1.31 stereo audio, in place. v0.1.4: with the clock (0: none, the LFO free).
 static inline void gz_block_clock(GzState* s, int* left, int* right, gz_u32 frames, const GzValues* v, const GzClock* clk) {
     if (s->magic != (gz_u32)GZ_MAGIC) gz_start(s, v);
@@ -550,36 +586,29 @@ static inline void gz_block_clock(GzState* s, int* left, int* right, gz_u32 fram
     int mant, shift;
     gz_exp2(s->out_lg, &mant, &shift);
     int mix_to = gz_q15_1000(gz_clamp(v->mix, 0, 1000)), mix = s->mix, mix_step = (mix_to - mix) >> 6;
-    int pk = 0, past = 0;
 
-    int kb4 = 4 * kb, wv = gz_table1(GZ_DEPTH_WV, 101, dp), dec = gz_table1(GZ_DEPTH_DEC, 101, dp);
-    int vgc = s->vg, vgc_step = 0;
-    for (gz_u32 k = 0; k < frames; ++k) {
-        if ((k & 3) == 0) {                                        // the LFO's step; the gate moves on in between
-            int to = locked ? gz_lock_step(s, wave, vshp, wv, dec, dd, vb, kb4) : gz_lfo_step(s, up, wave, vshp, wv, dec, dd, vb, kb4);
-            vgc_step = (to - vgc) >> 2;
-        }
-        vgc += vgc_step;
-        for (int c = 0; c < 2; ++c) {
-            int* buf = c ? right : left;
-            int x = buf[k] >> 7;                                   // Q24 of full scale
-            int vin = gz_mulq15(x, vfs15) * 4;
-            int yd = gz_audio(&s->ch[c], vin, c ? vgc - GZ_MISMATCH : vgc, mode, &past);
-            int y = gz_scale(yd, mant, shift);
-            int ay = y < 0 ? -y : y;
-            if (ay > pk) pk = ay;
-            int out = mix == 32768 ? y : gz_mulq15(x, 32768 - mix) + gz_mulq15(y, mix);
-            buf[k] = (int)((gz_u32)gz_out_clip(out) << 7);         // |x| <= 1 and |y| <= 4 full scale: no clamp
-        }
-        mix += mix_step;
-        vfs15 += vfs_step;
-    }
+    GzLoop a;
+    a.left = left; a.right = right; a.frames = (int)frames; a.locked = locked;
+    a.vgc = s->vg; a.vgc_step = 0; a.mix = mix; a.mix_step = mix_step; a.vfs15 = vfs15; a.vfs_step = vfs_step;
+    a.mant = mant; a.shift = shift; a.pk = 0; a.past = 0;
+    a.up = up; a.wave = wave; a.vshp = vshp; a.wv = gz_table1(GZ_DEPTH_WV, 101, dp); a.dec = gz_table1(GZ_DEPTH_DEC, 101, dp);
+    a.dd = dd; a.vb = vb; a.kb4 = 4 * kb;
+    // gz_scale as the assembly does it: m clamped to +/-lim, then shifted (left by shift, or right by -shift)
+    a.mant15 = mant >> 15;
+    a.lim = shift > 0 ? (4 << 24) >> shift : (shift < -31 ? 0 : 0x7fffffff);
+    a.nlim = -a.lim; a.sha = gz_clamp(shift, -31, 31); a.one15 = 32768;
+    a.k = GZ_ASM_K; a.tanh = GZ_TANH; a.ratio = GZ_RATIO_VCA; a.ratio_lo = GZ_RATIO_VCA_LO; a.softplus = GZ_SOFTPLUS; a.tri = GZ_TRI;
+#if defined(GZ_ASM)
+    if (mode == GZ_MODE_VCA) gz_frames_vca(s, &a); else gz_frames_vcf(s, &a);
+#else
+    gz_frames_c(s, &a, mode);
+#endif
     s->mix = mix_to;
     s->vfs = vfs_to;
-    s->peak = pk >> 9;
-    s->clip = past;
+    s->peak = a.pk >> 9;
+    s->clip = a.past;
     s->led = (s->ramp >> 4) > GZ_LED_ON;
-    s->vg = vgc;
+    s->vg = a.vgc;
 }
 
 static inline void gz_block(GzState* s, int* left, int* right, gz_u32 frames, const GzValues* v) {

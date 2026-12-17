@@ -48,7 +48,13 @@
 // values, logs and paints. Nothing logs from the audio thread.
 
 #include "build_r6e_card.h"
+// v0.1.5: on the unit the frames of each block run in hand-written Blackfin assembly (gristle_bfin.h, written by
+// opt/asm/gen_bfin.py), bit for bit gz_frames_c of gristle_dsp.h; the C stays the reference for the computer's tests.
+#if defined(__bfin__)
+#define GZ_ASM 1
+#endif
 #include "gristle_dsp.h"
+#include "gristle_bfin.h"
 #include "gristle_page.h"
 
 typedef unsigned int u32;
@@ -394,51 +400,12 @@ static unsigned C(unsigned c) {
     return ((unsigned)r << 11) | ((unsigned)g << 5) | (unsigned)b;
 }
 
-static void paint_text(void* canvas, int x, int y, const char* text, unsigned colour, int right, int medium) {
-    if (right) {
-        int w = 0;
-        for (u32 i = 0; text[i]; ++i) { const GpGlyph* g = medium ? mglyph_of(text[i]) : glyph_of(text[i]); if (g) w += g->adv; }
-        x -= w;
-    }
-    for (u32 i = 0; text[i]; ++i) {
-        const GpGlyph* g = medium ? mglyph_of(text[i]) : glyph_of(text[i]);
-        if (!g) continue;
-        if (g->w) op1f_paint_mask(canvas, x + g->dx, y + g->dy, g->w, g->h, g->cover, g->w, C(colour));
-        x += g->adv;
-    }
-}
-static void paint_number(void* canvas, int x, int y, const char* text, unsigned colour, int right) {
-    paint_text(canvas, x, y, text, colour, right, 0);
-}
-
-static void paint_word(void* canvas, int x, int y, int word, unsigned colour, int right) {
-    const GpWord* w = &GPP_WORD[word];
-    if (right) x -= w->w;
-    op1f_paint_mask(canvas, x, y + w->dy, w->w, w->h, w->cover, w->w, C(colour));
-}
-
-static void paint_slot(void* canvas, int right, int top, int label, unsigned colour, const char* value, unsigned value_colour) {
-    int x = right ? GPP_RIGHT_X : GPP_LEFT_X;
-    paint_word(canvas, x, top ? GPP_TOP_LABEL_Y : GPP_LOW_LABEL_Y, label, colour, right);
-    paint_number(canvas, x, top ? GPP_TOP_VALUE_Y : GPP_LOW_VALUE_Y, value, value_colour, right);
-}
-
 // Between two RGB565 colours: w 0 (a) .. 256 (b), with shifts only.
 static unsigned blend(unsigned a, unsigned b, int w) {
     int ar = (int)(a >> 11), ag = (int)((a >> 5) & 63u), ab = (int)(a & 31u);
     int br = (int)(b >> 11), bg = (int)((b >> 5) & 63u), bb = (int)(b & 31u);
     ar += ((br - ar) * w) >> 8; ag += ((bg - ag) * w) >> 8; ab += ((bb - ab) * w) >> 8;
     return ((unsigned)ar << 11) | ((unsigned)ag << 5) | (unsigned)ab;
-}
-
-// The bar, bottom right: `value` (0..100) of its lines lit from the bottom; its label in the knob's colour (MIX).
-static void paint_bar(void* canvas, int label, unsigned colour, int value, unsigned lit_colour) {
-    paint_word(canvas, GPP_RIGHT_X, GPP_LOW_LABEL_Y, label, colour, 1);
-    int lit = (clamp_int(value, 0, 100) * GPP_BAR_LINES * 656 + 32768) >> 16;   // x / 100 as x * 656 >> 16
-    for (int i = 0; i < GPP_BAR_LINES; ++i) {
-        int y = GPP_BAR_TOP + (GPP_BAR_LINES - 1 - i) * GPP_BAR_PITCH;
-        op1f_paint_box(canvas, GPP_BAR_X, y, GPP_BAR_W, 2, C(i < lit ? lit_colour : DARK));
-    }
 }
 
 // The flag (Krikor's graphic, drawn as v0.1/v0.1.1 drew it: no fold, no break-up): the red band is the rate LED (Q3:
@@ -457,44 +424,115 @@ static void flag_step(int led, int clip) {
 
 static int w256(int v1000) { return (clamp_int(v1000, 0, 1000) * 16777) >> 16; }   // x 256 / 1000, no division
 
-static void flag_paint(void* canvas, int depth, int bias) {
-    const int x = GPP_FLAG_X, y = GPP_FLAG_Y + GPP_BAND_Y0, w = GPP_FLAG_S, h = GPP_BAND_Y1 - GPP_BAND_Y0;
-    unsigned lit = blend(FLAG_DARK, FLAG_RED, flag.glow);
-    op1f_paint_box(canvas, x, y, w, h, C(blend(BLACK, lit, w256(depth))));         // the fill, by DEPTH
-    op1f_paint_box(canvas, x, y, w, BAND_LINE, C(lit));                             // the outline
-    op1f_paint_box(canvas, x, y + h - BAND_LINE, w, BAND_LINE, C(lit));
-    op1f_paint_box(canvas, x, y, BAND_LINE, h, C(lit));
-    op1f_paint_box(canvas, x + w - BAND_LINE, y, BAND_LINE, h, C(lit));
-    int b = w256(bias);
-    op1f_paint_mask(canvas, GPP_FLAG_X + GPP_EDGE_X, GPP_FLAG_Y + GPP_EDGE_Y, GPP_EDGE_W, GPP_EDGE_H, GPP_EDGE,
-                    GPP_EDGE_W, C(blend(blend(BOLT_WHITE, BLACK, b), FLAG_RED, flag.heat)));
-    op1f_paint_mask(canvas, GPP_FLAG_X + GPP_BOLT_X, GPP_FLAG_Y + GPP_BOLT_Y, GPP_BOLT_W, GPP_BOLT_H, GPP_BOLT,
-                    GPP_BOLT_W, C(blend(BLACK, BOLT_WHITE, b)));
+// v0.1.5 (Krikor 2026-12-17: the page drawn as the OP-1 draws, only what changes): the page holds its picture (base 33,
+// op1f_page_hold) on the base's plain black page (op1f_page_stand_in with 0: no name to cover). Each frame describes
+// what the page shows: the flag's four colours and four cells (left / right, top / bottom), each a label and a value
+// (big numerals, the medium ones, the WAVE picture or the MIX bar). A frame the base drew whole is painted whole, as in
+// v0.1.4; a held frame repaints only what differs from what its picture holds (the display has two pictures: a held
+// one is two frames old): a cell cleared to black and painted again, the flag whole when the bolt's colours changed,
+// or only its band (and the bolt's rows over it) when only the LED's glow or DEPTH changed. The pixels are the same as
+// a whole frame's (glue_test: held against whole, frame by frame).
+enum { CELL_TL = 0, CELL_TR = 1, CELL_BL = 2, CELL_BR = 3, CELLS = 4 };
+enum { VALUE_BIG = 0, VALUE_MEDIUM = 1, VALUE_WAVE = 2, VALUE_BAR = 3 };
+enum { CELL_SPLIT_Y = 104 };                               // the top cells above, the bottom cells below
+struct PageCell { int word; unsigned word_colour; int kind, n; unsigned colour, lit; char text[12]; };
+struct PageLook { unsigned fill, lit, edge, bolt; PageCell cell[CELLS]; };
+static struct { int valid; PageLook look; } pictures[2];   // what each of the display's pictures holds
+
+static void cell_text(PageCell* c, const char* t) {
+    u32 i = 0;
+    for (; t[i] && i < sizeof c->text - 1; ++i) c->text[i] = t[i];
+    for (; i < sizeof c->text; ++i) c->text[i] = 0;
+}
+static void cell_slot(PageCell* c, int word, unsigned word_colour, const char* text, unsigned colour) {
+    c->word = word; c->word_colour = C(word_colour); c->kind = VALUE_BIG; c->n = 0; c->colour = C(colour); c->lit = 0;
+    cell_text(c, text);
+}
+static int cell_same(const PageCell* a, const PageCell* b) {
+    if (a->word != b->word || a->word_colour != b->word_colour || a->kind != b->kind || a->n != b->n
+        || a->colour != b->colour || a->lit != b->lit) return 0;
+    for (u32 i = 0; i < sizeof a->text; ++i) if (a->text[i] != b->text[i]) return 0;
+    return 1;
+}
+static void cell_paint(void* canvas, int at, const PageCell* c) {
+    int right = at & 1, top = at < CELL_BL, x = right ? GPP_RIGHT_X : GPP_LEFT_X;
+    int label_y = top ? GPP_TOP_LABEL_Y : GPP_LOW_LABEL_Y, value_y = top ? GPP_TOP_VALUE_Y : GPP_LOW_VALUE_Y;
+    const GpWord* w = &GPP_WORD[c->word];
+    op1f_paint_mask(canvas, right ? x - w->w : x, label_y + w->dy, w->w, w->h, w->cover, w->w, c->word_colour);
+    if (c->kind == VALUE_WAVE) {
+        op1f_paint_mask(canvas, x, value_y + GPP_WAVE_DY, GPP_WAVE_W, GPP_WAVE_H, GPP_WAVE[c->n], GPP_WAVE_W, c->colour);
+    } else if (c->kind == VALUE_BAR) {
+        for (int i = 0; i < GPP_BAR_LINES; ++i) {
+            int y = GPP_BAR_TOP + (GPP_BAR_LINES - 1 - i) * GPP_BAR_PITCH;
+            op1f_paint_box(canvas, GPP_BAR_X, y, GPP_BAR_W, 2, i < c->n ? c->lit : c->colour);
+        }
+    } else {
+        int medium = c->kind == VALUE_MEDIUM;
+        int dy = medium ? MEDIUM_DY : 0;
+        int xx = x;
+        if (right) {
+            int wd = 0;
+            for (u32 i = 0; c->text[i]; ++i) { const GpGlyph* g = medium ? mglyph_of(c->text[i]) : glyph_of(c->text[i]); if (g) wd += g->adv; }
+            xx -= wd;
+        }
+        for (u32 i = 0; c->text[i]; ++i) {
+            const GpGlyph* g = medium ? mglyph_of(c->text[i]) : glyph_of(c->text[i]);
+            if (!g) continue;
+            if (g->w) op1f_paint_mask(canvas, xx + g->dx, value_y + dy + g->dy, g->w, g->h, g->cover, g->w, c->colour);
+            xx += g->adv;
+        }
+    }
+}
+static void cell_clear(void* canvas, int at) {
+    int right = at & 1, top = at < CELL_BL;
+    int x0 = right ? GPP_FLAG_X + GPP_FLAG_S : 0, x1 = right ? 480 : GPP_FLAG_X;
+    op1f_paint_box(canvas, x0, top ? 0 : CELL_SPLIT_Y, x1 - x0, top ? CELL_SPLIT_Y : 224 - CELL_SPLIT_Y, BLACK);
 }
 
-static void paint(void* canvas, u32 where, u32 how, u32 shift) {
-    int k[KNOBS], m[MORE_COUNT];                          // filled one by one: an array's initialiser may become a memcpy
+// The flag: the band (DEPTH's fill and the LED's outline), then the bolt's edge and the bolt over it; `rows`: only
+// the band's rows of the two masks (when only the band changed).
+static void flag_paint_look(void* canvas, const PageLook* k, int band_only) {
+    const int x = GPP_FLAG_X, y = GPP_FLAG_Y + GPP_BAND_Y0, w = GPP_FLAG_S, h = GPP_BAND_Y1 - GPP_BAND_Y0;
+    op1f_paint_box(canvas, x, y, w, h, k->fill);
+    op1f_paint_box(canvas, x, y, w, BAND_LINE, k->lit);
+    op1f_paint_box(canvas, x, y + h - BAND_LINE, w, BAND_LINE, k->lit);
+    op1f_paint_box(canvas, x, y, BAND_LINE, h, k->lit);
+    op1f_paint_box(canvas, x + w - BAND_LINE, y, BAND_LINE, h, k->lit);
+    int e0 = 0, e1 = GPP_EDGE_H, b0 = 0, b1 = GPP_BOLT_H;
+    if (band_only) {
+        e0 = clamp_int(GPP_BAND_Y0 - GPP_EDGE_Y, 0, GPP_EDGE_H); e1 = clamp_int(GPP_BAND_Y1 - GPP_EDGE_Y, 0, GPP_EDGE_H);
+        b0 = clamp_int(GPP_BAND_Y0 - GPP_BOLT_Y, 0, GPP_BOLT_H); b1 = clamp_int(GPP_BAND_Y1 - GPP_BOLT_Y, 0, GPP_BOLT_H);
+    }
+    if (e1 > e0) op1f_paint_mask(canvas, GPP_FLAG_X + GPP_EDGE_X, GPP_FLAG_Y + GPP_EDGE_Y + e0, GPP_EDGE_W, e1 - e0,
+                                 GPP_EDGE + e0 * GPP_EDGE_W, GPP_EDGE_W, k->edge);
+    if (b1 > b0) op1f_paint_mask(canvas, GPP_FLAG_X + GPP_BOLT_X, GPP_FLAG_Y + GPP_BOLT_Y + b0, GPP_BOLT_W, b1 - b0,
+                                 GPP_BOLT + b0 * GPP_BOLT_W, GPP_BOLT_W, k->bolt);
+}
+
+// What the page shows now (the flag's colours, the cells), from the knobs, the more values and the lamps.
+static void page_look(PageLook* k, u32 where, u32 how, u32 shift) {
+    int kv[KNOBS], m[MORE_COUNT];                         // filled one by one: an array's initialiser may become a memcpy
     char text[12];
-    k[KNOB_SPEED] = 3600; k[KNOB_DEPTH] = 600; k[KNOB_BIAS] = 700; k[KNOB_MIX] = 1000;
+    kv[KNOB_SPEED] = 3600; kv[KNOB_DEPTH] = 600; kv[KNOB_BIAS] = 700; kv[KNOB_MIX] = 1000;
     for (u32 i = 0; i < (u32)MORE_COUNT; ++i) m[i] = MORE_START[i];
     int have[KNOBS];
-    for (u32 i = 0; i < (u32)KNOBS; ++i) have[i] = op1f_param_heard(&op1f_card_gristle, ASK, where, i, &k[i]) == 0;
+    for (u32 i = 0; i < (u32)KNOBS; ++i) have[i] = op1f_param_heard(&op1f_card_gristle, ASK, where, i, &kv[i]) == 0;
     for (u32 i = 0; i < (u32)MORE_COUNT; ++i) op1f_more_heard(&op1f_card_gristle, ASK, where, i, &m[i]);   // on failure: the start
     int off = (how & (u32)OP1F_SHOWN_OFF) != 0u;
     page_dim = off ? (int)DIM_OFF : 256;
 
-    // the base's blank page writes the effect's name at the top centre, down to row 32: covered, as The Ring's page
-    op1f_paint_box(canvas, 0, 0, 480, 36, BLACK);
-
-    int led = 0, peak = 0, clip = 0;
+    int led = 0, clip = 0;
     if (where < (u32)PLACES) {
         led = lamp_led[where];
-        peak = lamp_peak[where]; lamp_peak[where] = 0;     // the peak since the last frame
+        lamp_peak[where] = 0;                             // the peak since the last frame (not shown)
         clip = lamp_clip[where]; lamp_clip[where] = 0;
     }
-    (void)peak;
     flag_step(off ? 0 : led, off ? 0 : clip);
-    flag_paint(canvas, clamp_int(k[KNOB_DEPTH], 0, 1000), clamp_int(k[KNOB_BIAS], 0, 1000));
+    int depth = clamp_int(kv[KNOB_DEPTH], 0, 1000), bias = clamp_int(kv[KNOB_BIAS], 0, 1000);
+    unsigned lit = blend(FLAG_DARK, FLAG_RED, flag.glow);
+    int bw = w256(bias);
+    k->fill = C(blend(BLACK, lit, w256(depth))); k->lit = C(lit);
+    k->edge = C(blend(blend(BOLT_WHITE, BLACK, bw), FLAG_RED, flag.heat)); k->bolt = C(blend(BLACK, BOLT_WHITE, bw));
     int lock = m[MORE_LOCK] != 0;
     lock_shown = lock;
 
@@ -502,30 +540,62 @@ static void paint(void* canvas, u32 where, u32 how, u32 shift) {
         if (lock) {                                       // v0.1.4: the division that plays (a slower one past 39 Hz)
             int div = where < (u32)PLACES && lamp_div[where] >= 0 ? lamp_div[where] : m[MORE_DIV];
             division_text(text, div, m[MORE_GROUP]);
-            paint_slot(canvas, 0, 1, GPW_SYNC, BLUE, text, blend(WHITE, FLAG_RED, flag.glow));
+            cell_slot(&k->cell[CELL_TL], GPW_SYNC, BLUE, text, blend(WHITE, FLAG_RED, flag.glow));
         } else {
-            if (have[KNOB_SPEED]) hertz_text(text, (u32)gz_rate_hz100(k[KNOB_SPEED])); else text[0] = '-', text[1] = 0;
-            paint_slot(canvas, 0, 1, GPW_SPEED, BLUE, text, blend(WHITE, FLAG_RED, flag.glow));
+            if (have[KNOB_SPEED]) hertz_text(text, (u32)gz_rate_hz100(kv[KNOB_SPEED])); else text[0] = '-', text[1] = 0;
+            cell_slot(&k->cell[CELL_TL], GPW_SPEED, BLUE, text, blend(WHITE, FLAG_RED, flag.glow));
         }
-        if (have[KNOB_BIAS]) volts_text(text, GZ_BIAS_V[clamp_int(k[KNOB_BIAS], 0, 1000)]); else text[0] = '-', text[1] = 0;
-        paint_slot(canvas, 1, 1, GPW_BIAS, GREY, text, WHITE);                        // v0.1.4: the wiper's volts
-        if (have[KNOB_DEPTH]) number_text(text, (u32)shown100(k[KNOB_DEPTH])); else text[0] = '-', text[1] = 0;
-        paint_slot(canvas, 0, 0, GPW_DEPTH, OCHRE, text, WHITE);
-        paint_bar(canvas, GPW_MIX, RED, have[KNOB_MIX] ? shown100(k[KNOB_MIX]) : 0, FLAG_RED);
+        if (have[KNOB_BIAS]) volts_text(text, GZ_BIAS_V[clamp_int(kv[KNOB_BIAS], 0, 1000)]); else text[0] = '-', text[1] = 0;
+        cell_slot(&k->cell[CELL_TR], GPW_BIAS, GREY, text, WHITE);                  // v0.1.4: the wiper's volts
+        if (have[KNOB_DEPTH]) number_text(text, (u32)shown100(kv[KNOB_DEPTH])); else text[0] = '-', text[1] = 0;
+        cell_slot(&k->cell[CELL_BL], GPW_DEPTH, OCHRE, text, WHITE);
+        PageCell* c = &k->cell[CELL_BR];                  // MIX's bar
+        int v = have[KNOB_MIX] ? shown100(kv[KNOB_MIX]) : 0;
+        c->word = GPW_MIX; c->word_colour = C(RED); c->kind = VALUE_BAR;
+        c->n = (clamp_int(v, 0, 100) * GPP_BAR_LINES * 656 + 32768) >> 16;          // x / 100 as x * 656 >> 16
+        c->colour = C(DARK); c->lit = C(FLAG_RED); cell_text(c, "");
     } else {
-        paint_word(canvas, GPP_LEFT_X, GPP_TOP_LABEL_Y, GPW_WAVE, BLUE, 0);
-        int w = clamp_int(m[MORE_WAVE], 0, 3);
-        op1f_paint_mask(canvas, GPP_LEFT_X, GPP_TOP_VALUE_Y + GPP_WAVE_DY, GPP_WAVE_W, GPP_WAVE_H, GPP_WAVE[w], GPP_WAVE_W, C(WHITE));
+        PageCell* c = &k->cell[CELL_TL];                  // WAVE: its picture
+        c->word = GPW_WAVE; c->word_colour = C(BLUE); c->kind = VALUE_WAVE; c->n = clamp_int(m[MORE_WAVE], 0, 3);
+        c->colour = C(WHITE); c->lit = 0; cell_text(c, "");
         // v0.1.4: PHASE RST (beta: shift + grey's turns), heard while locked: white then, dark grey while free
         static const char* const PHASE_TEXT[GZ_PHASES] = { "FREE", "@START", "BARS", "NOTES" };
-        paint_word(canvas, GPP_RIGHT_X, GPP_TOP_LABEL_Y, GPW_PHASE_RST, GREY, 1);
-        paint_text(canvas, GPP_RIGHT_X, GPP_TOP_VALUE_Y + MEDIUM_DY, PHASE_TEXT[clamp_int(m[MORE_PHASE], 0, GZ_PHASES - 1)],
-                   lock ? WHITE : DIM_TEXT, 1, 1);
-        paint_slot(canvas, 0, 0, GPW_MODE, OCHRE, m[MORE_MODE] ? "VCF" : "VCA", WHITE);
+        c = &k->cell[CELL_TR];
+        c->word = GPW_PHASE_RST; c->word_colour = C(GREY); c->kind = VALUE_MEDIUM; c->n = 0;
+        c->colour = C(lock ? WHITE : DIM_TEXT); c->lit = 0; cell_text(c, PHASE_TEXT[clamp_int(m[MORE_PHASE], 0, GZ_PHASES - 1)]);
+        cell_slot(&k->cell[CELL_BL], GPW_MODE, OCHRE, m[MORE_MODE] ? "VCF" : "VCA", WHITE);
         db_text(text, headroom_tenths_db(m[MORE_DRIVE]));                          // v0.1.4 beta: the value in dB, no bar
-        paint_slot(canvas, 1, 0, GPW_HEADROOM, RED, text, WHITE);
+        cell_slot(&k->cell[CELL_BR], GPW_HEADROOM, RED, text, WHITE);
     }
     page_dim = 256;
+}
+
+// Paints the page into this frame's canvas: whole (`held` 0) or what differs from what picture `pic` holds.
+static void paint(void* canvas, u32 where, u32 how, u32 shift, u32 held, u32 pic) {
+    PageLook k;
+    page_look(&k, where, how, shift);
+    pic &= 1u;
+    PageLook* had = &pictures[pic].look;
+    if (!held || !pictures[pic].valid) {
+        // the base's blank page writes an ask's name at the top centre, down to row 32, until a stand-in is set:
+        // covered, as The Ring's page
+        op1f_paint_box(canvas, 0, 0, 480, 36, BLACK);
+        flag_paint_look(canvas, &k, 0);
+        for (int c = 0; c < CELLS; ++c) cell_paint(canvas, c, &k.cell[c]);
+    } else {
+        if (k.edge != had->edge || k.bolt != had->bolt) {
+            op1f_paint_box(canvas, GPP_FLAG_X, GPP_FLAG_Y, GPP_FLAG_S, GPP_FLAG_S, BLACK);
+            flag_paint_look(canvas, &k, 0);
+        } else if (k.fill != had->fill || k.lit != had->lit) flag_paint_look(canvas, &k, 1);
+        for (int c = 0; c < CELLS; ++c) {
+            if (cell_same(&k.cell[c], &had->cell[c])) continue;
+            cell_clear(canvas, c);
+            cell_paint(canvas, c, &k.cell[c]);
+        }
+    }
+    const int* from = (const int*)&k; int* to = (int*)had;   // word by word (a struct copy could become a memcpy)
+    for (u32 i = 0; i < (u32)(sizeof k / sizeof(int)); ++i) to[i] = from[i];
+    pictures[pic].valid = 1;
 }
 
 static struct { u32 said, lines; } page;
@@ -541,12 +611,13 @@ static void say_page(u32 how, u32 where) {
 }
 
 static u32 started;
+static int stand_in_set;                                   // v0.1.5: op1f_page_stand_in taken (once)
 
 extern "C" void gristle_frame(const Op1fFrame* now) OP1F_NAMED("gristle_frame");
 extern "C" void gristle_frame(const Op1fFrame* now) {
     if (!started) {
         started = 1;
-        op1f_log(3, LOG_FILE, 3, "gristle: version 5 ready (Gristleizer v0.1.4 BETA by Krikor: SHAPE fixed at rise = fall, clock lock 1/1..1/64 normal dotted triplet, PHASE RST, BIAS clean, BIAS in V, HEADROOM in dB, %u bytes of state a place)", (u32)sizeof(GzState));
+        op1f_log(3, LOG_FILE, 3, "gristle: version 6 ready (Gristleizer v0.1.5 BETA by Krikor: the sound in Blackfin assembly, the page held (base 33's mark %u), %u bytes of state a place)", op1f_hold_1, (u32)sizeof(GzState));
     }
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
     u32 how = shown_how, where = shown_where;
@@ -560,5 +631,9 @@ extern "C" void gristle_frame(const Op1fFrame* now) {
     apply_controls(where);
     apply_spins(where, now->ms);
     apply_clicks(where);
-    if (now->page == &op1f_card_gristle && now->canvas != 0) paint(now->canvas, where, how, now->shift);
+    if (now->page == &op1f_card_gristle && now->canvas != 0) {
+        if (!stand_in_set) stand_in_set = op1f_page_stand_in(&op1f_card_gristle, ASK, 0);   // the base's plain black page
+        op1f_page_hold(&op1f_card_gristle, 0);              // v0.1.5: the next frame keeps this picture
+        paint(now->canvas, where, how, now->shift, op1f_frame_held(now), op1f_frame_picture(now));
+    }
 }

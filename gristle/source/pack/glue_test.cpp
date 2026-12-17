@@ -26,7 +26,9 @@ static Op1fTapeNow tape = { 32, 0, 0, 0, 0, 0, 0, 0 };     // v0.1.4: the tape, 
 static int tape_asked;
 extern "C" int op1f_tape_now(Op1fTapeNow* now) { ++tape_asked; *now = tape; return 0; }
 
-static void put(int x, int y, unsigned c) { if (x >= 0 && x < 480 && y >= 0 && y < 224) fb[y][x] = (unsigned short)c; }
+static unsigned short (*cv)[480] = fb;                     // v0.1.5: the canvas a helper paints into (the frame's)
+static void at_canvas(void* canvas) { cv = canvas ? (unsigned short (*)[480])canvas : fb; }
+static void put(int x, int y, unsigned c) { if (x >= 0 && x < 480 && y >= 0 && y < 224) cv[y][x] = (unsigned short)c; }
 static unsigned mixpx(unsigned p, unsigned c, int wgt) {
     int pr = p >> 11, pg = (p >> 5) & 63, pb = p & 31, cr = c >> 11, cg = (c >> 5) & 63, cb = c & 31;
     pr += ((cr - pr) * wgt) >> 8; pg += ((cg - pg) * wgt) >> 8; pb += ((cb - pb) * wgt) >> 8;
@@ -35,14 +37,16 @@ static unsigned mixpx(unsigned p, unsigned c, int wgt) {
 extern "C" void op1f_log(int, const char*, int, const char* format, ...) {
     va_list a; va_start(a, format); printf("     log: "); vprintf(format, a); printf("\n"); va_end(a);
 }
-extern "C" void op1f_paint_box(void*, int x, int y, int w, int h, unsigned colour) {
+extern "C" void op1f_paint_box(void* canvas, int x, int y, int w, int h, unsigned colour) {
+    at_canvas(canvas);
     if (x == GPP_BAR_X && w == GPP_BAR_W && h == 2) ++bar_boxes;
     if (y == GPP_FLAG_Y + GPP_BAND_Y0 && x == GPP_FLAG_X) {
         if (w == GPP_FLAG_S && h == GPP_BAND_Y1 - GPP_BAND_Y0) band_fill = colour; else last_band = colour;
     }
     for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i) put(x + i, y + j, colour);
 }
-extern "C" void op1f_paint_mask(void*, int x, int y, int w, int h, const unsigned char* cover, int stride, unsigned colour) {
+extern "C" void op1f_paint_mask(void* canvas, int x, int y, int w, int h, const unsigned char* cover, int stride, unsigned colour) {
+    at_canvas(canvas);
     if (cover >= GPP_EDGE && cover < GPP_EDGE + GPP_EDGE_W * GPP_EDGE_H) { last_edge = colour; ++edge_rows; }
     if (cover >= GPP_BOLT && cover < GPP_BOLT + GPP_BOLT_W * GPP_BOLT_H) {
         int r = (int)(cover - GPP_BOLT) / GPP_BOLT_W;
@@ -58,19 +62,24 @@ extern "C" void op1f_paint_mask(void*, int x, int y, int w, int h, const unsigne
     static const char* const WV[] = { "RISE", "FALL", "TRI", "SQUARE" };
     for (int i = 0; i < 4; ++i) if (GPP_WAVE[i] == cover) { said += " ["; said += WV[i]; said += "] "; }
     for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i) {
-        int cv = cover[j * stride + i]; if (!cv) continue;
+        int cvr = cover[j * stride + i]; if (!cvr) continue;
         int xx = x + i, yy = y + j; if (xx < 0 || xx >= 480 || yy < 0 || yy >= 224) continue;
-        fb[yy][xx] = (unsigned short)mixpx(fb[yy][xx], colour, cv + (cv >> 7));
+        ::cv[yy][xx] = (unsigned short)mixpx(::cv[yy][xx], colour, cvr + (cvr >> 7));
     }
 }
-extern "C" void op1f_paint_line(void*, int x0, int y0, int x1, int y1, int width, unsigned colour) {
-    ++lines; ++lines_ever;
+extern "C" void op1f_paint_line(void* canvas, int x0, int y0, int x1, int y1, int width, unsigned colour) {
+    at_canvas(canvas); ++lines; ++lines_ever;
     int n = abs(x1 - x0) > abs(y1 - y0) ? abs(x1 - x0) : abs(y1 - y0);
     for (int i = 0; i <= n; ++i) {
         int x = x0 + (n ? (x1 - x0) * i / n : 0), y = y0 + (n ? (y1 - y0) * i / n : 0);
         for (int a = 0; a < width; ++a) for (int b = 0; b < width; ++b) put(x - width / 2 + a, y - width / 2 + b, colour);
     }
 }
+// v0.1.5: base 33's held page and level 5's stand-in
+static int hold_asks, hold_redraws, stand_ins;
+extern "C" int op1f_page_hold(const Op1fCard*, unsigned redraw) { ++hold_asks; if (redraw) ++hold_redraws; return 1; }
+extern "C" int op1f_page_stand_in(const Op1fCard*, unsigned ask, void* document) { ++stand_ins; return ask == 0 && document == 0; }
+extern "C" const unsigned op1f_hold_1 = 1;
 extern "C" int op1f_param_heard(const Op1fCard*, unsigned, unsigned, unsigned index, int* out) { *out = knob[index]; return 0; }
 extern "C" int op1f_param_get(const Op1fCard*, unsigned, unsigned, unsigned index, int* out) { *out = knob[index]; return 0; }
 extern "C" int op1f_param_set(const Op1fCard*, unsigned, unsigned, unsigned index, int value) { knob[index] = value; return 0; }
@@ -125,6 +134,64 @@ static void turn(unsigned key, int amount, unsigned shift) {
 }
 static void save(const char* name) {                       // raw RGB565 for glue_png.py
     FILE* f = fopen(name, "wb"); fwrite(fb, 2, 480 * 224, f); fclose(f);
+}
+
+
+// ---- v0.1.5: the held page. The base's two pictures, held frames and whole ones, random changes to everything the
+// page shows; each frame's picture is checked pixel by pixel against the same frame painted whole on black.
+static unsigned short pics[2][224][480], whole[224][480];
+static unsigned held_rng = 99;
+static unsigned hrnd(unsigned n) { held_rng = held_rng * 1664525u + 1013904223u; return (unsigned)(((unsigned long long)(held_rng >> 8) * n) >> 24); }
+struct PageStatics {                                       // what a frame function changes, kept to paint the same frame twice
+    __typeof__(flag) f; __typeof__(pictures) p; int peak[PLACES], clip[PLACES], ls, sis; __typeof__(page) pg; u32 st;
+};
+static void keep(PageStatics* k) {
+    k->f = flag; memcpy(&k->p, &pictures, sizeof pictures); for (int i = 0; i < PLACES; ++i) { k->peak[i] = lamp_peak[i]; k->clip[i] = lamp_clip[i]; }
+    k->ls = lock_shown; k->sis = stand_in_set; k->pg = page; k->st = started;
+}
+static void back(const PageStatics* k) {
+    flag = k->f; memcpy(&pictures, &k->p, sizeof pictures); for (int i = 0; i < PLACES; ++i) { lamp_peak[i] = k->peak[i]; lamp_clip[i] = k->clip[i]; }
+    lock_shown = k->ls; stand_in_set = k->sis; page = k->pg; started = k->st;
+}
+static void held_frame(void* canvas, unsigned shift, unsigned how, unsigned held, unsigned pic) {
+    gristle_shown(0, how);
+    Op1fFrameHeld f; memset(&f, 0, sizeof f);
+    f.frame.bytes = sizeof f; f.frame.page = &op1f_card_gristle; f.frame.canvas = canvas; f.frame.shift = shift;
+    f.frame.ms = now_ms; f.held = held; f.picture = pic;
+    gristle_frame(&f.frame);
+}
+static void held_test() {
+    int frames = 0, held_n = 0, bad = 0, first_bad = -1, asked_before = hold_asks;
+    unsigned shift = 0, how = OP1F_SHOWN_UP; int force = 3;
+    memset(pics, 0, sizeof pics);
+    for (int n = 0; n < 6000; ++n) {
+        // the changes: rare knob moves (now and then every frame for a while), more values, shift, the LFO's LED,
+        // clipping, switched off, the division that plays
+        int busy = (n / 200) % 3 == 1;
+        if (busy || hrnd(40) == 0) knob[hrnd(4)] = (int)hrnd(1001) * (hrnd(2) ? 1 : 8);
+        if (hrnd(60) == 0) { int i = (int)hrnd(8); more_v[i] = (int)hrnd((unsigned)more_hi[i] + 1); }
+        if (hrnd(90) == 0) shift = !shift;
+        if (hrnd(150) == 0) how = hrnd(4) ? OP1F_SHOWN_UP : (OP1F_SHOWN_UP | OP1F_SHOWN_OFF);
+        lamp_led[0] = (n / (3 + (int)(knob[0] >> 9))) & 1;
+        if (hrnd(25) == 0) lamp_clip[0] = 1 + (int)hrnd(9);
+        if (hrnd(30) == 0) lamp_div[0] = (int)hrnd(8) - 1;
+        if (hrnd(300) == 0) force = 3;                     // the base draws whole (a popup, a notice, the page anew)
+        unsigned pic = (unsigned)n & 1u, held = force > 0 ? 0u : 1u;
+        if (force > 0) --force;
+        now_ms += 16;
+        PageStatics k; keep(&k);
+        memset(whole, 0, sizeof whole);
+        held_frame(whole, shift, how, 0, pic);             // the same frame, whole
+        back(&k);
+        if (!held) memset(pics[pic], 0, sizeof pics[pic]);
+        held_frame(pics[pic], shift, how, held, pic);
+        ++frames; if (held) ++held_n;
+        if (memcmp(whole, pics[pic], sizeof whole) != 0) { ++bad; if (first_bad < 0) first_bad = n; }
+    }
+    CHECK(bad == 0, "held page: %d frames (%d held), each the same pixels as the frame painted whole (%d differ, first %d)",
+          frames, held_n, bad, first_bad);
+    CHECK(hold_asks - asked_before == 2 * frames, "held page: the hold asked in every frame (%d)", hold_asks - asked_before);
+    CHECK(stand_ins >= 1, "held page: the base's plain page asked as the stand-in (%d)", stand_ins);
 }
 
 int main() {
@@ -425,6 +492,7 @@ int main() {
     { GzState* st = (GzState*)state_mem; more_v[MORE_SHAPE] = 0; run_block(0, 1, 0.3); for (int i = 0; i < 300; ++i) run_block(0, 0, 0.3); int a = st->tri;
       more_v[MORE_SHAPE] = 100; run_block(0, 1, 0.3); for (int i = 0; i < 300; ++i) run_block(0, 0, 0.3);
       CHECK(st->tri == a, "SHAPE fixed: the old more value changes nothing"); more_v[MORE_SHAPE] = 53; }
+    held_test();
     printf("%d passed, %d failed\n", passes, fails);
     return fails != 0;
 }

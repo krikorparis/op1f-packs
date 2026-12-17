@@ -1,5 +1,12 @@
 {"changes": [
-  {"version": 5, "date": "2026-12-15", "items": [
+  {"version": 6, "date": "2026-12-17",
+    "items": [
+    "The sound runs in hand-written Blackfin assembly: the same sound to the bit, about half the cycles (simulator).",
+    "The page keeps its picture between frames and repaints only what changed.",
+    "Unused code removed."
+  ]},
+  {"version": 5, "date": "2026-12-15",
+    "items": [
     "First beta, by Krikor.",
     "Blue click locks the LFO to the tempo: SPEED steps 1 bar to 1/64; red click picks normal, dotted or triplet.",
     "Shift + grey sets PHASE RST: FREE, START (tape start), BARS (the tape's bars) or NOTES (each note).",

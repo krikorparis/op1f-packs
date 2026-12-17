@@ -1,4 +1,38 @@
-# gristle: the Gristleizer for the OP-1 field (v0.1.4 BETA, by Krikor, 2026-12-15)
+# gristle: the Gristleizer for the OP-1 field (v0.1.5 BETA, by Krikor, 2026-12-17)
+
+**v0.1.5 beta** (card version 6, 2026-12-17; Krikor: the whole code in the OP-1's own form, optimized, the sound
+unchanged). Computer-tested only; not built or run on the unit yet.
+- **The sound: the same to the bit, its frames in hand-written Blackfin assembly.** On the unit each block's frames run
+  in `gristle_bfin.h` (written by `../../opt/asm/gen_bfin.py`: `gz_frames_vca`, `gz_frames_vcf`, the LFO's step);
+  `gristle_dsp.h`'s C (`gz_frames_c`) stays the reference and is what the computer's tests run. The block's setup
+  (the clock, the take-back, the table positions: about 100 cycles) stays C.
+- Proved in the GNU Blackfin simulator against the C, every sample and the whole state of every block: 4,000 musical
+  cases (both modes, the four waves, DRIVE / BIAS / DEPTH / MIX / SPEED moved on the way, free and locked in every
+  PHASE RST, block lengths 0..64, seven input signals); 30,000 random states of each routine (C3 at its rails, the gate
+  from -8 V, MIX and DRIVE ramps, every take-back shift, the LFO free and locked from any phase); 16 faults planted one
+  at a time in the rare paths, each caught. Counts and method: `../../opt/asm/README.md`.
+- Simulator cycles a call (64 stereo frames), v0.1.4 -> v0.1.5: VCA 63,203 -> 28,915; VCA at the start values 68,776 ->
+  24,840; VCF 77,525 -> 37,074; the most of any case 82,711 -> 48,129. The unit is not the simulator (the v0.1.4 unit
+  logs were lower than the simulator): `cycles` stays 80,000 until the unit's log with this version.
+- **The page holds its picture** (base 33, `op1f_page_hold`; the base's plain black page as the stand-in,
+  `op1f_page_stand_in` with 0): a held frame repaints only what changed: a cell (left / right, top / bottom) cleared and
+  painted again; the flag whole when the bolt's colours change, or only its band and the bolt's rows over it when only
+  the LED's glow or DEPTH change. A frame the base draws whole is painted whole, to v0.1.4's pixels (the ten preview
+  pages compared). Simulator cycles a frame (the base's paint code linked): whole 1,083,000; held, nothing moving
+  3,700; held with the LED blinking 356,000 on average (591,000 most); the firmware's own clearing and drawing, which a
+  held frame also leaves out, not counted. Needs base 33 (the unit's is newer).
+- Removed (never used by the pack): gz_node's Newton steps (GZ_NEWTON_VCA was 0), gz_fet_newton, gz_recip; in
+  `gristle_tables.h` GZ_RECIP, GZ_RB_VCA, GZ_LAMBDA, GZ_DEPTH_K, GZ_K_C4R6 and the Q30 forms GZ_A_HP, GZ_B_HP,
+  GZ_VCA_DIV, GZ_A0, GZ_B3, GZ_B2, GZ_K_FRAC, GZ_AD_BETA, GZ_A_DC (`ref/gen_tables.c` no longer writes them; every other
+  number is the same). The page's old paint helpers (paint_text, paint_slot, paint_bar ...) gave way to the cell
+  painter. Kept: gz_mul24 (the FET's saturation uses it), gz_block and gz_from_v012 (the tests), gz_umod (the BARS clock).
+- Tests: test_dsp 80/80, test_clock 17/17, glue_test 108/108 (new: 6,000 frames, 5,949 held, each the same pixels as
+  the frame painted whole; the hold asked every frame; the stand-in asked; 3 faults planted in the held painting, each
+  caught), ASan/UBSan: no error (test_dsp's own buffers leak, as in v0.1.4). The Blackfin build (-Werror) wants only
+  op1f_* names; the structs' offsets the assembly uses are checked when it compiles.
+- Log line: `gristle: version 6 ready (Gristleizer v0.1.5 BETA by Krikor: the sound in Blackfin assembly, the page held ...)`.
+
+The text below is v0.1.4's and older.
 
 **v0.1.4 beta** (card version 5; a beta by Krikor, for the beta testers). Built for the unit by Krikor on 2026-12-15
 before the beta changes (that build wanted no C library or libgcc name); the beta itself is computer-tested only.
