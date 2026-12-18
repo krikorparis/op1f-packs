@@ -1,0 +1,11 @@
+{"changes": [
+  {"version": 19, "date": "2026-12-18",
+    "items": [
+    "First beta, by Krikor: an Ensoniq Mirage voice from the Illusions plugin, two layers of 8-bit samples dropped from the tape.",
+    "The Mirage's sampling path, DOC, voice line and CEM3328 filter with resonance; the sound in hand-written Blackfin assembly.",
+    "Per layer: start, end, loop with crossfade, VOLUME, TUNE and PLAY MODE (fwd, bwd, fbwd); erase with shift + grey click twice.",
+    "Oscillator 2 can modulate oscillator 1: ring, fm, am or sync, on the advanced page (shift + press blue).",
+    "AUTO PAN after the Mirage's stereo circuit, OUTPUT up to +24 dB, DRIVE and STEREO CUT for the next drop.",
+    "The page: both waves with their loops and fades, and a small building that moves while the sound plays."
+  ]}
+]}

@@ -1,0 +1,745 @@
+// illusions_dsp.h: the sound of the illusions engine (an Ensoniq Mirage voice, from Illusions), in fixed point for the
+// OP-1 Field: 32-bit integers only, no float, no 64-bit type, no division by the compiler, no library call.
+// v0.3: the filter's table reads from the tables' centres and its stages' rounding once a block: the same output to
+// the bit (computer test: 72 cases, 12.9 M samples), 2 % (mono) to 8 % (stereo) fewer Blackfin instructions.
+// v0.4: each layer's VOLUME (-inf, -48..+24 dB, before the voice line, a soft knee from 1.5 to 2.5 of full scale past
+// 0 dB), TUNE (-1200..+1200 cents) and PLAY MODE (FWD, BWD, PP FWD, PP BWD, TRIG). At 0 dB, 0 cents and FWD the output
+// is v0.3's to the bit.
+// v0.6: no change to the sound: the fade's test taken out of the sample loop when no fade runs (FADE), and a voice put
+// to rest once both oscillators have stopped (or have nothing to play) and it has rung out under -78 dB.
+// v0.7 (Krikor's 8 and 9 of CPU_OPTIONS.md): the voice filter's stages truncate instead of rounding (69-112 dB under the
+// signal), and the resonance feedback is skipped at RESO 0 (no change). The import's sampling filter keeps its rounding.
+// v0.8: no change to the sound (the same output to the bit): a mono block without a fade runs in two passes, the DOC and
+// the voice line a DOC frame (3 samples) a turn, then the filter, the coupling and the output a sample a turn; on the
+// unit both by hand in Blackfin assembly (illusions_filt_bfin.h, written by opt/asm/gen_filt.py), the C here being
+// their reference (and what the computer tests run). Proved in the GNU Blackfin simulator against v0.7.
+// v0.10 (Krikor): each layer's loop crossfade (IlLayer.fade, % of the loop; il_xf_of, il_xfade), FWD and BWD, in the C and
+// the assembly. At 0 % the output is v0.8's (and v0.7's) to the bit.
+// v0.13 (Krikor): oscillator 2 as the Mirage's, from Illusions (the plugin's OS 3.2 code and its DOC / voice line):
+// - OSC2 DETUNE 0..99 is [33]: added to oscillator 2's DOC frequency word (word 512 = one frame a DOC frame), so
+//   + 128 x detune to the 16.16 step a DOC frame: a fixed offset in Hz, not cents (beating at about the same rate over
+//   the keyboard); halved for notes under 52 (the Mirage's lowest 16 keys) unless it is 1 (OS $8D33-$8D3E, $8C73).
+// - oscillator 2 starts 4 or 5 DOC frames after oscillator 1 (the OS sets up pair 1, then pair 2: 300 CPU cycles at
+//   2 MHz = 4.41 frames, so 5 frames for 41 % of the notes; measured on Illusions' machine: 4 or 5): the static comb
+//   (phasing) heard with no detune. It is silent (the centre line) until then.
+// - on the voice line oscillator 2 is strobed 2 us after oscillator 1 (DOC slots 4v and 4v + 2; was half a frame).
+// LAYER MIX is unchanged (0 oscillator 1 alone, 50 both full, 100 oscillator 2 alone: the Mirage's shape), without
+// the Mirage's +7 floor on both levels (Krikor). The asm is unchanged but for the node's constants (gen_filt.py).
+// Used by illusions.cpp (the pack) and by the computer tests (test_render.cpp, test_import.cpp).
+//
+// One voice (render, the audio thread): two DOC oscillators reading 8-bit wavesamples without interpolation at 29,400 Hz
+// (one DOC frame = 3 output samples at 88,200 Hz), each with its own loop; the voice line's RC node (osc A at tick 0,
+// osc B at tick 34 of the frame's 68, three bins a frame); the CEM3328 low-pass as filter G (an input tanh table and
+// every stage saturating through a correction table, resonance with full compensation, the Mirage's cutoff, resonance
+// range and key tracking); the coupling capacitor C182 into 15k (3.2 Hz). Stereo wavesamples run a second line, filter
+// and coupling for the right.
+//
+// The import (the frame function, a chunk a frame): the Mirage's sampling path, see "the import" below.
+//
+// Q formats: oscillator values Q14 (8-bit code - 128, x 128); the node and the bins Q14; filter states Q26 (1.0 = 2^26),
+// stages clamped at +-2; coefficient g = gm 2^-ge (gm Q11); k = km 2^(5 - ksh) / 2048 (km Q11); the input scale in11
+// = 0.5 (1 + k) Q11 (0.5: the calibrated DOC level of the tests); output Q31.
+#pragma once
+#include "illusions_tables.h"
+
+typedef unsigned int il_u32;
+
+// ---------------------------------------------------------------- small helpers
+static inline int il_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+// a copy of whole words (no struct assignment: a compiler may make that a call to memcpy, which the pack does not link)
+static inline void il_copy(void* to, const void* from, unsigned bytes) {
+    int* t = (int*)to; const int* f = (const int*)from;
+    for (unsigned i = 0; i < bytes / 4u; ++i) t[i] = f[i];
+}
+// (a x b) >> 32 for two unsigned words, from 16-bit halves (no 64-bit type); exact but for the lowest bit's carry
+static inline il_u32 il_mulhi(il_u32 a, il_u32 b) {
+    const il_u32 ah = a >> 16, al = a & 0xffffu, bh = b >> 16, bl = b & 0xffffu;
+    const il_u32 mid1 = ah * bl, mid2 = al * bh, lo = al * bl;
+    const il_u32 carry = ((mid1 & 0xffffu) + (mid2 & 0xffffu) + (lo >> 16)) >> 16;
+    return ah * bh + (mid1 >> 16) + (mid2 >> 16) + carry;
+}
+// a / b, restoring, written out (no library division on the unit). The frame thread's; render only when a loop's
+// crossfade changes length (v0.10), once.
+static inline il_u32 il_udiv(il_u32 a, il_u32 b) {
+    il_u32 r = 0, q = 0;
+    for (int bit = 31; bit >= 0; --bit) { r = (r << 1) | ((a >> bit) & 1u); if (r >= b) { r -= b; q |= 1u << bit; } }
+    return q;
+}
+// tanh of a Q22 argument (held to +-4), Q22, from IL_TANH with 15 bits of fraction
+static inline int il_tanh22(int x) {
+    const int lim = (4 << 22) - 1; x = x > lim ? lim : (x < -lim ? -lim : x);
+    const short* t = IL_TANH + 512 + (x >> 15);              // v0.3: from the table's centre ((x + 2^24) >> 15 = (x >> 15) + 512)
+    const int fr = x & 0x7fff, a = t[0];
+    return (a << 8) + (((t[1] - a) * fr) >> 7);
+}
+// a stage's step: (d (Q26) x gm (Q11)) >> (3 + ge), d taken in Q18, rounded
+static inline int il_step(int d26, int gm, int sh, int rnd) { return ((d26 >> 8) * gm + rnd) >> sh; }   // rnd = 1 << (sh - 1)
+// v0.7: the voice filter's step, truncated (no rounding term): 5 % fewer instructions, 69-112 dB under the signal
+static inline int il_step_t(int d26, int gm, int sh) { return ((d26 >> 8) * gm) >> sh; }
+// a stage's saturation: the state held to +-2, then t = s + corr[round(s)] (Q26)
+#define IL_LT ((2 << 26) - (1 << 15))
+#define IL_LT4 ((4 << 26) - (1 << 16))
+static inline int il_sat(int* s) {
+    int v = *s;
+    // v0.3: (v + 2^27 + 2^15) >> 16 = (((v >> 15) + 1) >> 1) + 2048, the index from the table's centre; within +-2048
+    // exactly while |v| <= IL_LT (the state's clamp), so the rare clamp is tested on the index
+    int i = ((v >> 15) + 1) >> 1;
+    if (__builtin_expect((il_u32)(i + 2048) > 4096u, 0)) { v = v > 0 ? IL_LT : -IL_LT; *s = v; i = v > 0 ? 2048 : -2048; }   // rare
+    return v + (IL_CORR[2048 + i] << 12);
+}
+
+// the same over +-4 (the import's sampling filter: a driven input takes its stages past 2), the table's step 1/512
+static inline int il_sat4(int* s) {
+    int v = *s;
+    if ((il_u32)(v + IL_LT4) > 2u * (il_u32)IL_LT4) { v = v > 0 ? IL_LT4 : -IL_LT4; *s = v; }
+    return v + (IL_CORR4[(v + (4 << 26) + (1 << 16)) >> 17] << 13);
+}
+
+// ---------------------------------------------------------------- the filter (CEM3328, filter G)
+struct IlCem { int s[4], t[4]; };
+struct IlCoef { int gm, sh, in11, km, ksh, rnd; };          // rnd: the stages' rounding, 1 << (sh - 1)
+// The Mirage's controls to the filter's coefficients: code 0..255 (cutoff x 2 + key tracking), res 0..40.
+static inline void il_coef(IlCoef* c, int code, int res) {
+    code = il_clamp(code, 0, 255); res = il_clamp(res, 0, 40);
+    c->gm = IL_GM[code]; c->sh = 3 + IL_GE[code]; c->rnd = 1 << (c->sh - 1);
+    const int k12 = (IL_KBASE[res] * IL_KCORR[code]) >> 12;                 // k, Q12 (0..15.7)
+    c->in11 = 1024 + (k12 >> 2);                                             // 0.5 (1 + k), Q11: full compensation
+    if (k12 <= 0) { c->km = 0; c->ksh = 0; return; }
+    int ke = 0, km = k12;                                                    // k = km 2^ke / 2048, km 1024..2047
+    while (km >= 4096) { km >>= 1; ++ke; }                                   // km / 4096 = k / 2^ke, brought into 0.5..1
+    while (km < 2048) { km <<= 1; --ke; }
+    c->km = km >> 1; c->ksh = 5 - ke;                                        // Q12 -> Q11 mantissa
+}
+static inline int il_cem(IlCem* f, const IlCoef* c, int x14) {
+    const int xi = (il_clamp(x14, -65535, 65535) * c->in11) >> 3;           // Q14 x Q11 = Q25 -> Q22
+    const int fb = c->km ? ((f->s[3] >> 10) * c->km) >> c->ksh : 0;          // Q16 x Q11 -> Q22; v0.7: none at RESO 0
+    const int u = il_tanh22(xi - fb) << 4, sh = c->sh, gm = c->gm;
+    f->s[0] += il_step_t(u - f->t[0], gm, sh);       f->t[0] = il_sat(&f->s[0]);
+    f->s[1] += il_step_t(f->t[0] - f->t[1], gm, sh); f->t[1] = il_sat(&f->s[1]);
+    f->s[2] += il_step_t(f->t[1] - f->t[2], gm, sh); f->t[2] = il_sat(&f->s[2]);
+    f->s[3] += il_step_t(f->t[2] - f->t[3], gm, sh); f->t[3] = il_sat(&f->s[3]);
+    return f->s[3];
+}
+
+// ---------------------------------------------------------------- a layer, as render reads it
+// data: 8-bit codes (left, right in turn when stereo); frames: its length; st: its sample time (pitch); loop_* in
+// frames (end exclusive), loop_end > loop_start when the loop is on; play_*: where a note starts and, without a loop,
+// stops (end exclusive; play_end 0: the layer's end).
+// mode (v0.4): IL_FWD, IL_BWD (from the end backwards), IL_PPF / IL_PPB (ping-pong inside the loop, or inside start..end
+// without one, starting forwards / backwards), IL_TRIG (forwards, no loop: the caller clears it).
+enum { IL_FWD = 0, IL_BWD = 1, IL_PPF = 2, IL_PPB = 3, IL_TRIG = 4, IL_MODES = 5 };
+struct IlLayer {
+    const unsigned char* data; il_u32 frames, stereo, st, loop_start, loop_end, play_start, play_end, mode;
+    il_u32 fade;                            // v0.10: the loop's crossfade, 0..100 % of the loop (the caller's); 0 off
+    il_u32 xb, xn, xq, xbk;                 // v0.10, il_render's: the crossfade's zone [xb, xb + xn), 2^23 / xn, backwards
+    il_u32 nq;                              // v0.19: the layer's gain to full scale as a modulator, 32768 / its peak (1..128
+                                            // codes from 128), at most 32767 (the caller's, worked out when the layer is loaded)
+};
+
+// One voice's memory (as the base hands it, zeroed at first).
+struct IlVoice {
+    il_u32 idx[2], frac[2], on[2];          // each oscillator: frame, 16-bit fraction, sounding
+    int node[2], bin[2][3], bi;             // the line for left and right, its three bins, the bin to read
+    IlCem cem[2];
+    int ac[2];                              // coupling capacitor: low-pass of the output, Q29
+    il_u32 sounding;                        // a note began since the voice was handed over
+    int gain, gain_to;                      // output fade, Q15 (for a drop: down to 0)
+    int dir[2];                             // v0.4: each oscillator's way, ping-pong (-1 backwards; 0 or 1 forwards)
+    il_u32 spare[6];                        // 0..3: the crossfades (v0.10); 4: v0.13, samples before oscillator 2 starts;
+                                            // 5: v0.13, the start offset's pseudo-random state
+    il_u32 pan[6];                          // v0.17: AUTO PAN: 0 the place (0..7), 1 the key of the gains below, 2/3 left /
+                                            // right gain Q8 (OUTPUT included), 4/5 their limits (illusions.cpp)
+};
+
+// The controls of one block (from the knob values and the more values; filled by the caller).
+struct IlBlock {
+    il_u32 step;                            // the unit's step (2^32 a cycle at 88,200 Hz)
+    int freq, res, track, mix, detune;      // 0..99, 0..40, 0..4, 0..100, 0..99 (v0.13: the Mirage's [33])
+    IlLayer layer[2];                       // layer 2 already resolved (its own, or layer 1's)
+    int vol[2], tune[2];                    // v0.4: each layer's VOLUME (0 -inf, 1..73 = -48..+24 dB, 49 = 0 dB) and TUNE (cents)
+    int quiet;                              // fade out and stay silent
+    int mod_amt, mod_type;                  // v0.18: oscillator 2 modulating oscillator 1: 0..100 (0 off), IL_MOD_...
+};
+// v0.18 (Krikor): oscillator 2 modulates oscillator 1, a DOC frame at a time: RING (osc 1 x osc 2, from osc 1 alone to the
+// product), FM (osc 2 moves osc 1's step: up to +-1 x it), AM (the DOC's own sync/AM mode: osc 2's byte as osc 1's
+// volume, osc 2 itself silent at 100), SYNC (osc 2's loop wrap or turn restarts osc 1; the amount raises osc 1 up to
+// +24 semitones). For the block: set by il_render (the audio thread's render only, a voice at a time).
+enum { IL_MOD_RING = 0, IL_MOD_FM = 1, IL_MOD_AM = 2, IL_MOD_SYNC = 3, IL_MODS = 4 };
+struct IlMod { int on, type, amt; il_u32 start0; int dir0; int nq, kq; };   // amt Q15 (100 -> 32768); osc 1's start and way (SYNC)
+// v0.19 (Krikor): oscillator 2 taken at its layer's full scale as the modulator (nq: b x nq >> 8, held to -16384..16256,
+// the range of a code); FM's deviation from oscillator 2's own step, an index of up to 8 (kq = inc1 x amt x 8 / 2^27,
+// at most 32767: inc0 + kq x b >> 2)
+static IlMod il_mod;
+
+static inline int il_note_of(il_u32 step) {                 // the MIDI note nearest the step, 0..127
+    int lo = 0, hi = 127;                                     // IL_NOTE_EDGE[n - 1]: the lowest step of note n
+    while (lo < hi) { const int mid = (lo + hi + 1) >> 1; if (step >= IL_NOTE_EDGE[mid - 1]) lo = mid; else hi = mid - 1; }
+    return lo;
+}
+
+// v0.4: BWD and the ping-pongs: the position moved `adv` frames its way (signed: a backward step may pass 0 first).
+static inline il_u32 il_move(IlVoice* v, int o, const IlLayer* L, il_u32 i, il_u32 adv) {
+    const int loop = L->loop_end > L->loop_start;
+    int p = (int)i;
+    if (L->mode == IL_BWD) {
+        p -= (int)adv;
+        if (loop) { const int ls = (int)L->loop_start, span = (int)(L->loop_end - L->loop_start); while (p < ls) p += span; }
+        else if (p < (int)L->play_start) { v->on[o] = 0; p = (int)L->play_start; }
+        return (il_u32)p;
+    }
+    const il_u32 end = L->play_end && L->play_end < L->frames ? L->play_end : L->frames;
+    const int lo = loop ? (int)L->loop_start : (int)L->play_start, hi = loop ? (int)L->loop_end - 1 : (int)end - 1;
+    if (hi <= lo) return (il_u32)(lo > 0 ? lo : 0);           // a span of one frame: it stays there
+    int d = v->dir[o] < 0 ? -1 : 1;
+    p += d > 0 ? (int)adv : -(int)adv;
+    for (;;) {                                                // turned back at the edge it runs into (a note may start outside)
+        if (d > 0 && p > hi) { p = 2 * hi - p; d = -1; }
+        else if (d < 0 && p < lo) { p = 2 * lo - p; d = 1; }
+        else break;
+    }
+    v->dir[o] = d;
+    return (il_u32)p;
+}
+
+// v0.10: the loop's crossfade (Krikor). FWD: over the last xn frames before the loop's end the frame is mixed toward the
+// one a loop earlier (i - span: the frames before the loop's start), all of it at the end, so the jump back to the start
+// joins; BWD: the same over the first xn frames of the loop, toward i + span (the frames after its end). The DOC still
+// reads one frame a step, no interpolation: the mix is of two 8-bit codes, code = a + ((b - a) w >> 15), w from 0 to
+// just under 1 (Q15) along the zone. Ping-pong turns at the edges and needs none.
+static inline int il_xmix(int a, int b, il_u32 w) { return ((a + (((b - a) * (int)w) >> 15)) - 128) << 7; }
+static inline void il_xfade(const IlLayer* L, il_u32 i, int* vl, int* vr) {
+    il_u32 d = i - L->xb; if (L->xbk) d = L->xn - 1u - d;
+    const il_u32 w = (d * L->xq) >> 8, span = L->loop_end - L->loop_start, j = L->xbk ? i + span : i - span;
+    if (L->stereo) { *vl = il_xmix(L->data[2 * i], L->data[2 * j], w); *vr = il_xmix(L->data[2 * i + 1], L->data[2 * j + 1], w); }
+    else *vl = *vr = il_xmix(L->data[i], L->data[j], w);
+}
+// The crossfade of a layer for render: its length, xn = loop x fade % (held to the frames there are before the loop's
+// start for FWD, after its end for BWD, and to the loop), and 2^23 / xn, kept in the voice's spare words (2 a layer) so
+// the division runs only when the length changes. None without a loop, at 0 %, or in ping-pong.
+static inline il_u32 il_xf_len(const IlLayer* L) {           // the crossfade's length in frames (also the page's)
+    if (L->loop_end <= L->loop_start || !L->fade || !L->frames || (L->mode != IL_FWD && L->mode != IL_BWD)) return 0;
+    const il_u32 span = L->loop_end - L->loop_start;
+    il_u32 n = il_mulhi(span * (L->fade > 100u ? 100u : L->fade), 42949673u);   // span x % / 100 (2^32 / 100)
+    const il_u32 room = L->mode == IL_BWD ? (L->frames > L->loop_end ? L->frames - L->loop_end : 0u) : L->loop_start;
+    if (n > room) n = room;
+    if (n > span) n = span;
+    return n;
+}
+static inline void il_xf_of(IlLayer* L, IlVoice* v, int l) {
+    L->xb = L->xn = L->xq = L->xbk = 0;
+    const il_u32 n = il_xf_len(L), back = L->mode == IL_BWD;
+    if (!n) return;
+    if (v->spare[2 * l] != n) { v->spare[2 * l] = n; v->spare[2 * l + 1] = il_udiv(1u << 23, n); }
+    L->xn = n; L->xq = v->spare[2 * l + 1]; L->xbk = back; L->xb = back ? L->loop_start : L->loop_end - n;
+}
+
+// The DOC: one oscillator's frame value (Q14, left and right) and its step on, with its layer's loop. MODES 0: FWD or
+// TRIG only (v0.3's code); 1: the layer's PLAY MODE looked at.
+template <int MODES>
+static inline void il_osc(IlVoice* v, int o, const IlLayer* L, il_u32 inc, int* vl, int* vr) {
+    if (!v->on[o] || L->frames == 0) { *vl = *vr = 0; return; }
+    il_u32 i = v->idx[o];
+    if (i >= L->frames) { v->on[o] = 0; *vl = *vr = 0; return; }
+    if (L->stereo) { *vl = ((int)L->data[2 * i] - 128) << 7; *vr = ((int)L->data[2 * i + 1] - 128) << 7; }
+    else { *vl = *vr = ((int)L->data[i] - 128) << 7; }
+    if (L->xn && (il_u32)(i - L->xb) < L->xn) il_xfade(L, i, vl, vr);   // v0.10: in the loop's crossfade
+    const il_u32 f = v->frac[o] + inc;
+    if (MODES && L->mode != IL_FWD && L->mode != IL_TRIG) { v->frac[o] = f & 0xffffu; v->idx[o] = il_move(v, o, L, i, f >> 16); return; }
+    i += f >> 16; v->frac[o] = f & 0xffffu;
+    if (L->loop_end > L->loop_start) {
+        const il_u32 span = L->loop_end - L->loop_start;
+        while (i >= L->loop_end) i -= span;
+    } else if (i >= (L->play_end && L->play_end < L->frames ? L->play_end : L->frames)) v->on[o] = 0;
+    v->idx[o] = i;
+}
+static inline void il_node(int* node, int a, int b, int* bins) {
+    const int s = *node;
+    {   // v0.13: oscillator 2's term (B[2] != 0 since it is strobed at tick 4) can take this sum past 32 bits with both
+        // layers boosted into the soft knee: floor((x + y) / 2^15) as ((x >> 1) + (y >> 1) + (x & y & 1)) >> 14, exactly
+        const int x = s * IL_NODE_B[0] + a * IL_NODE_B[1], y = b * IL_NODE_B[2];
+        bins[0] = ((x >> 1) + (y >> 1) + (x & y & 1)) >> 14;
+    }
+    bins[1] = (s * IL_NODE_B[3] + a * IL_NODE_B[4] + b * IL_NODE_B[5]) >> 15;
+    bins[2] = (s * IL_NODE_B[6] + a * IL_NODE_B[7] + b * IL_NODE_B[8]) >> 15;
+    *node = (s * IL_NODE_E[0] + a * IL_NODE_E[1] + b * IL_NODE_E[2]) >> 15;
+}
+
+// What a note-on does: both oscillators from their layers' start; the line and the filter keep ringing (the Mirage's do).
+static inline void il_begin(IlVoice* v, int quiet, il_u32 start0, il_u32 start1) {
+    v->idx[0] = start0; v->idx[1] = start1; v->frac[0] = v->frac[1] = 0; v->on[0] = 1; v->dir[0] = v->dir[1] = 1;
+    v->sounding = 1; v->gain = v->gain_to = quiet ? 0 : 32767;
+    v->bi = 3;                                                // the DOC's next frame starts with the note
+    // v0.13: oscillator 2 halted for 4 or 5 DOC frames (5 with p = 105 / 256 = 0.41), then it starts at start1
+    v->spare[5] = v->spare[5] * 1664525u + 1013904223u;
+    v->on[1] = 0; v->spare[4] = 3u * (4u + ((v->spare[5] >> 24) < 105u ? 1u : 0u));   // in output samples (3 a frame)
+}
+
+// v0.4: where a note starts in a layer, and its way: BWD and PP BWD from the last frame played, backwards.
+static inline il_u32 il_start_of(const IlLayer* L) {
+    if (L->mode != IL_BWD && L->mode != IL_PPB) return L->play_start;
+    const il_u32 end = L->play_end && L->play_end < L->frames ? L->play_end : L->frames;
+    return end > 0 ? end - 1u : 0u;
+}
+static inline int il_dir_of(const IlLayer* L) { return L->mode == IL_BWD || L->mode == IL_PPB ? -1 : 1; }
+
+// v0.4: an oscillator's value (Q14) at its layer's level g (Q15, mix x volume). Up to 32767 as v0.3; over it (a boost)
+// a soft knee from 1.5 to 2.5 of full scale, which also keeps the voice line's sums inside 32 bits (|a|, |b| <= 40,960).
+static inline int il_soft(int y) {
+    const int k = 24576;                                      // 1.5, Q14
+    if (y > k) return k + (il_tanh22((y - k) << 8) >> 8);     // + tanh(y - 1.5): up to 2.5
+    if (y < -k) return -k - (il_tanh22((-y - k) << 8) >> 8);
+    return y;
+}
+static inline int il_lvl(int x, int g) {
+    if (g <= 32767) return (x * g) >> 15;                     // v0.3's
+    return il_soft((x * (g >> 4)) >> 11);                     // |x| <= 16,256, g >> 4 <= 32,458
+}
+// v0.4: the mix's weight (Q15) at a VOLUME (index into IL_VOL, 49 = 0 dB): up to 15.85 x (Q15, past 32767)
+static inline int il_weight(int w, int vol) {
+    if (vol == 49) return w;
+    return (int)(((il_u32)w * ((il_u32)IL_VOL[il_clamp(vol, 0, 73)] >> 3)) >> 12);   // w <= 32767, IL_VOL >> 3 <= 64,916
+}
+// v0.4: a position step (16.16 a DOC frame) moved by TUNE, -1200..1200 cents: the ratio 2^(c / 1200) as semitones
+// (IL_SEMI) x cents (IL_CENT), Q30, then the step times it, rounded (within half a unit of the step: its own grain).
+static inline il_u32 il_tune(il_u32 inc, int cents) {
+    if (cents == 0) return inc;
+    const int x = il_clamp(cents, -1200, 1200) + 1250;        // 50..2450
+    const int s = (x * 5243) >> 19;                           // x / 100 for 50..2450 (checked over the range): 0..24
+    const il_u32 r = il_mulhi(IL_SEMI[s], IL_CENT[x - 100 * s]);   // Q31 x Q31 >> 32: Q30, 0.5..2
+    if (inc < (1u << 24)) return (il_mulhi(inc << 8, r) + 32u) >> 6;
+    return il_mulhi(inc, r) << 2;
+}
+
+static inline int il_bn(int b) {                             // v0.19: oscillator 2 at its layer's full scale
+    const int y = (b * il_mod.nq) >> 8;
+    return y > 16256 ? 16256 : (y < -16384 ? -16384 : y);
+}
+// v0.18: one DOC frame with the modulation on (il_mod.on): oscillator 2 first, its value moves oscillator 1's step
+// (FM) or its sound (RING, AM), its wrap restarts oscillator 1 (SYNC); then the line. Every PLAY MODE and boost (C).
+static inline void il_frame_mod(IlVoice* v, const IlLayer* L0, const IlLayer* L1, il_u32 inc0, il_u32 inc1, int ga, int gb, int stereo) {
+    int al, ar, bl, br;
+    const il_u32 i1 = v->idx[1]; const int d1 = v->dir[1], on1 = v->on[1] && L1->frames;
+    il_osc<1>(v, 1, L1, inc1, &bl, &br);
+    const int amt = il_mod.amt;
+    int bn = 0, brn = 0;
+    if (il_mod.type != IL_MOD_SYNC) { bn = il_bn(bl); brn = il_bn(br); }   // v0.19: the modulator at full scale
+    if (il_mod.type == IL_MOD_FM) {                            // v0.19: inc0 + osc2 x amount x 8 x inc1 (kq x bn >> 2), held >= 0
+        const int s = (int)inc0 + ((il_mod.kq * bn) >> 2);
+        inc0 = s > 0 ? (il_u32)s : 0u;
+    }
+    il_osc<1>(v, 0, L0, inc0, &al, &ar);
+    if (il_mod.type == IL_MOD_SYNC && on1) {                    // osc 2 jumped back (its loop), or turned (ping-pong)
+        const int pp = L1->mode == IL_PPF || L1->mode == IL_PPB;
+        const int wrapped = pp ? v->dir[1] != d1 : (L1->mode == IL_BWD ? v->idx[1] > i1 : v->idx[1] < i1);
+        if (wrapped && L0->frames) { v->idx[0] = il_mod.start0; v->frac[0] = 0; v->on[0] = 1; v->dir[0] = il_mod.dir0; }
+    } else if (il_mod.type == IL_MOD_RING) {                    // from osc 1 to osc 1 x osc 2 (Q14 x Q14 >> 14)
+        al += ((((al * bn) >> 14) - al) * amt) >> 15;
+        ar += ((((ar * brn) >> 14) - ar) * amt) >> 15;
+    } else if (il_mod.type == IL_MOD_AM) {                      // osc 2's byte (0..255) as osc 1's volume; osc 2 fades out
+        const int gl = 32768 - amt + ((amt * ((bn >> 7) + 128)) >> 8), gr = 32768 - amt + ((amt * ((brn >> 7) + 128)) >> 8);
+        al = (al * gl) >> 15; ar = (ar * gr) >> 15;
+        bl = (bl * (32768 - amt)) >> 15; br = (br * (32768 - amt)) >> 15;
+    }
+    il_node(&v->node[0], il_lvl(al, ga), il_lvl(bl, gb), v->bin[0]);
+    if (stereo) il_node(&v->node[1], il_lvl(ar, ga), il_lvl(br, gb), v->bin[1]);
+}
+
+// The sample loop of a block, the states held in locals (STEREO: a second line, filter and coupling for the right).
+// v0.4: PLAIN 1 when both layers play FWD or TRIG at no boost: v0.3's loop as it was (no cost at the defaults); 0 looks
+// at the PLAY MODEs and the levels.
+// v0.8: a mono block without a fade in two passes (no change to the sound, the same output to the bit):
+// 1. the DOC and the voice line, a DOC frame (3 samples) a turn: the line's values go into the odd words of out;
+// 2. the filter, the coupling and the output, a sample a turn with no frame test (il_filt_m: by hand in Blackfin
+//    assembly on the unit, illusions_filt_bfin.h; this C everywhere else and as its reference).
+struct IlFiltArgs { IlCem* f; int* ac; const IlCoef* c; int* out; int n; int gain; const short* tanh; const short* corr; int* work; };   // work: the asm's 22 words
+static inline void il_filt_c(const IlFiltArgs* a) {
+    IlCem f; il_copy(&f, a->f, sizeof f);
+    const IlCoef* c = a->c; int ac = *a->ac; int* o = a->out; const int gain = a->gain;
+    for (int k = 0; k < a->n; ++k, o += 2) {
+        const int y = il_cem(&f, c, o[1]);                    // Q26, within +-2
+        int d = (y << 3) - ac; ac += ((d >> 11) * IL_C_AC) >> 11;   // Q29: C182 into 15k
+        d = d > ((1 << 29) - 1) ? (1 << 29) - 1 : (d < -(1 << 29) ? -(1 << 29) : d);
+        const int l = gain == 32767 ? d << 2 : ((d >> 14) * gain) << 1;
+        o[0] = l; o[1] = l;
+    }
+    il_copy(a->f, &f, sizeof f); *a->ac = ac;
+}
+#if defined(__bfin__) && defined(IL_ASM)
+extern "C" void il_filt_m(const IlFiltArgs* a);              // illusions_filt_bfin.h
+// the offsets the asm reads (IlVoice, IlCoef, IlFiltArgs; IlLineArgs below)
+static_assert(__builtin_offsetof(IlVoice, idx) == 0 && __builtin_offsetof(IlVoice, frac) == 8 && __builtin_offsetof(IlVoice, on) == 16
+              && __builtin_offsetof(IlVoice, node) == 24 && __builtin_offsetof(IlVoice, bin) == 32 && __builtin_offsetof(IlVoice, dir) == 144,
+              "illusions_filt_bfin.h reads IlVoice at these offsets");
+static_assert(__builtin_offsetof(IlCoef, gm) == 0 && __builtin_offsetof(IlCoef, sh) == 4 && __builtin_offsetof(IlCoef, in11) == 8
+              && __builtin_offsetof(IlCoef, km) == 12 && __builtin_offsetof(IlCoef, ksh) == 16 && sizeof(IlCem) == 32,
+              "illusions_filt_bfin.h reads IlCoef and IlCem at these offsets");
+static_assert(__builtin_offsetof(IlFiltArgs, n) == 16 && __builtin_offsetof(IlFiltArgs, gain) == 20 && __builtin_offsetof(IlFiltArgs, corr) == 28 && __builtin_offsetof(IlFiltArgs, work) == 32,
+              "illusions_filt_bfin.h reads IlFiltArgs at these offsets");
+#define IL_FILT(a) il_filt_m(a)
+#else
+#define IL_FILT(a) il_filt_c(a)
+#endif
+// v0.8: the DOC and the voice line of a run of whole DOC frames, PLAIN (both layers FWD or TRIG, no boost), mono: what
+// il_osc<0> twice and il_node do a frame. Each oscillator's layer read once a block into IlOscArgs. On the unit by hand
+// in Blackfin assembly (il_line_m, illusions_filt_bfin.h), this C elsewhere and as its reference.
+// The args in the order the asm reads them (the offsets are its own: keep them). lim: loop_end with a loop, else the end.
+struct IlLineArgs {
+    IlVoice* v; int* x; int nfr; int ga, gb;                  // 0, 4, 8, 12, 16
+    il_u32 lim[2], inc[2], frames[2];                         // 20, 28, 36
+    const unsigned char* data[2];                             // 44
+    il_u32 loop[2], span[2];                                  // 52, 60
+    int coef[6];                                              // 68: the node's coefficients in pairs, the asm's own
+    // v0.8, the PLAY MODEs (il_line_x): 0 FWD / TRIG, 1 BWD, 2 ping-pong; BWD's loop start and play start; ping-pong's
+    // lo and hi, and a span of one frame (deg: it stays at degp)
+    il_u32 cls[2]; int ls[2], ps[2], lo[2], hi[2], deg[2], degp[2];   // 92, 100, 108, 116, 124, 132, 140
+    const IlLayer* L[2];                                      // 148: the C version's
+    int g4[2]; const short* tanh;                             // 156, 164: a boost's level >> 4 (il_lvl), the tanh table's centre
+    il_u32 xb[2], xn[2], xq[2], xbk[2];                       // 168, 176, 184, 192: v0.10, the loop's crossfade (IlLayer's)
+    int sel;                                                  // 200: v0.10, il_line_m's loop: 3 x state 0 + state 1 (0 no loop, 1 loop, 2 loop + crossfade)
+    // v0.18, il_line_mod (oscillator 2 modulating oscillator 1, il_mod's): the type, the amount Q15, amount >> 8, 32768 -
+    // amount, oscillator 1's start and way (SYNC), a boost (a level over 32767); then the asm's own words (FM's step,
+    // SYNC's oscillator 2 position, way and on before its step)
+    int mtype, mamt, mnq, mamc; il_u32 mstart0; int mdir0, mboost;   // 204 .. 228 (mtype: the asm's loop, type + 4 fast + 8 boost; v0.19 mnq: il_mod.nq)
+    int mfast, mkq;                                           // 232: the fast loops (both FWD / TRIG, no crossfade); 236: v0.19, FM's kq
+    int mw[5];                                                // 240: the asm's own words
+};
+static inline void il_osc_args(IlLineArgs* a, int o, const IlLayer* L, il_u32 inc) {
+    a->data[o] = L->data; a->frames[o] = L->frames; a->inc[o] = inc; a->loop[o] = L->loop_end > L->loop_start;
+    a->span[o] = L->loop_end - L->loop_start;
+    const il_u32 end = L->play_end && L->play_end < L->frames ? L->play_end : L->frames;
+    a->lim[o] = a->loop[o] ? L->loop_end : end;
+    a->cls[o] = L->mode == IL_BWD ? 1u : (L->mode == IL_PPF || L->mode == IL_PPB) ? 2u : 0u;
+    a->ls[o] = (int)L->loop_start; a->ps[o] = (int)L->play_start;
+    a->lo[o] = a->loop[o] ? (int)L->loop_start : (int)L->play_start; a->hi[o] = a->loop[o] ? (int)L->loop_end - 1 : (int)end - 1;
+    a->deg[o] = a->hi[o] <= a->lo[o]; a->degp[o] = a->lo[o] > 0 ? a->lo[o] : 0;
+    a->L[o] = L;
+    a->xb[o] = L->xb; a->xn[o] = L->xn; a->xq[o] = L->xq; a->xbk[o] = L->xbk;
+}
+// the same frames with the PLAY MODEs (not PLAIN, no boost: both levels <= 32767): il_osc<1> and il_node, as il_run's
+static inline void il_line_x_c(const IlLineArgs* a) {
+    IlVoice* v = a->v; int* x = a->x;
+    for (int n = 0; n < a->nfr; ++n, x += 6) {
+        int al, ar, bl, br;
+        il_osc<1>(v, 0, a->L[0], a->inc[0], &al, &ar);
+        il_osc<1>(v, 1, a->L[1], a->inc[1], &bl, &br);
+        il_node(&v->node[0], il_lvl(al, a->ga), il_lvl(bl, a->gb), v->bin[0]);
+        x[0] = v->bin[0][0]; x[2] = v->bin[0][1]; x[4] = v->bin[0][2];
+    }
+}
+static inline int il_osc_c(IlVoice* v, int o, const IlLineArgs* a) {   // il_osc<0>, mono
+    if (!v->on[o] || a->frames[o] == 0) return 0;
+    il_u32 i = v->idx[o];
+    if (i >= a->frames[o]) { v->on[o] = 0; return 0; }
+    int val = ((int)a->data[o][i] - 128) << 7;
+    if (a->xn[o] && (il_u32)(i - a->xb[o]) < a->xn[o]) {      // v0.10: the crossfade (FWD here: toward i - span)
+        const il_u32 w = ((i - a->xb[o]) * a->xq[o]) >> 8;
+        val = il_xmix(a->data[o][i], a->data[o][i - a->span[o]], w);
+    }
+    const il_u32 f = v->frac[o] + a->inc[o];
+    i += f >> 16; v->frac[o] = f & 0xffffu;
+    if (a->loop[o]) { while (i >= a->lim[o]) i -= a->span[o]; }
+    else if (i >= a->lim[o]) v->on[o] = 0;
+    v->idx[o] = i;
+    return val;
+}
+static inline void il_line_c(const IlLineArgs* a) {
+    IlVoice* v = a->v; int* x = a->x;
+    for (int n = 0; n < a->nfr; ++n, x += 6) {
+        const int al = il_osc_c(v, 0, a), bl = il_osc_c(v, 1, a);
+        il_node(&v->node[0], (al * a->ga) >> 15, (bl * a->gb) >> 15, v->bin[0]);
+        x[0] = v->bin[0][0]; x[2] = v->bin[0][1]; x[4] = v->bin[0][2];
+    }
+}
+// v0.18: the frames with oscillator 2 modulating oscillator 1 (il_mod.on), mono: il_frame_mod a frame (il_line_mod on the
+// unit, by hand in Blackfin assembly; this C elsewhere and as its reference). il_mod is filled from the args' m* words.
+static inline void il_line_mod_c(const IlLineArgs* a) {
+    IlVoice* v = a->v; int* x = a->x;
+    for (int n = 0; n < a->nfr; ++n, x += 6) {
+        il_frame_mod(v, a->L[0], a->L[1], a->inc[0], a->inc[1], a->ga, a->gb, 0);
+        x[0] = v->bin[0][0]; x[2] = v->bin[0][1]; x[4] = v->bin[0][2];
+    }
+}
+static inline void il_mod_args(IlLineArgs* a) {
+    a->mtype = il_mod.type; a->mamt = il_mod.amt; a->mnq = il_mod.nq; a->mamc = 32768 - il_mod.amt; a->mkq = il_mod.kq;
+    a->mstart0 = il_mod.start0; a->mdir0 = il_mod.dir0; a->mboost = a->ga > 32767 || a->gb > 32767;
+    a->mfast = !a->cls[0] && !a->cls[1] && !a->xn[0] && !a->xn[1];   // fast: both FWD / TRIG, no crossfade
+    a->mtype = il_mod.type + 4 * a->mfast + 8 * a->mboost;    // the asm's loop (msel): type + 4 fast + 8 boost
+}
+#if defined(__bfin__) && defined(IL_ASM)
+extern "C" void il_line_m(const IlLineArgs* a);              // illusions_filt_bfin.h
+static_assert(__builtin_offsetof(IlLineArgs, lim) == 20 && __builtin_offsetof(IlLineArgs, data) == 44 && __builtin_offsetof(IlLineArgs, span) == 60
+              && __builtin_offsetof(IlLineArgs, coef) == 68 && __builtin_offsetof(IlLineArgs, cls) == 92 && __builtin_offsetof(IlLineArgs, degp) == 140
+              && __builtin_offsetof(IlLineArgs, g4) == 156 && __builtin_offsetof(IlLineArgs, tanh) == 164 && __builtin_offsetof(IlLineArgs, xb) == 168
+              && __builtin_offsetof(IlLineArgs, xbk) == 192 && __builtin_offsetof(IlLineArgs, sel) == 200, "illusions_filt_bfin.h reads IlLineArgs at these offsets");
+static_assert(__builtin_offsetof(IlLineArgs, mtype) == 204 && __builtin_offsetof(IlLineArgs, mstart0) == 220 && __builtin_offsetof(IlLineArgs, mboost) == 228
+              && __builtin_offsetof(IlLineArgs, mfast) == 232 && __builtin_offsetof(IlLineArgs, mkq) == 236 && __builtin_offsetof(IlLineArgs, mnq) == 212
+              && __builtin_offsetof(IlLineArgs, mw) == 240 && sizeof(IlLineArgs) == 260, "il_line_mod reads IlLineArgs at these offsets (v0.18)");
+extern "C" void il_line_x(const IlLineArgs* a);
+extern "C" void il_line_b(const IlLineArgs* a);
+extern "C" void il_line_mod(const IlLineArgs* a);            // v0.18
+extern "C" void il_line_bf(const IlLineArgs* a);             // v0.18: a boost, both layers FWD / TRIG, no crossfade
+#define IL_LINE_BF(a) il_line_bf(a)
+#define IL_LINE_MOD(a) il_line_mod(a)
+#define IL_LINE(a) il_line_m(a)
+#define IL_LINE_X(a) il_line_x(a)
+#define IL_LINE_B(a) il_line_b(a)
+#else
+#define IL_LINE(a) il_line_c(a)
+#define IL_LINE_X(a) il_line_x_c(a)
+#define IL_LINE_B(a) il_line_x_c(a)
+#define IL_LINE_MOD(a) il_line_mod_c(a)
+#define IL_LINE_BF(a) il_line_x_c(a)
+#endif
+template <int PLAIN>
+static inline void il_run_m(IlVoice* v, const IlCoef* c, const IlLayer* L0, const IlLayer* L1, il_u32 inc0, il_u32 inc1,
+                            int ga, int gb, int* out, int frames) {
+    int bi = v->bi; int* x = out + 1; int* const xe = out + 2 * frames; const int* b = v->bin[0];
+    static IlLineArgs la;                                     // (not on the stack: the audio thread's render only, a voice at a time)
+    {
+        while (bi < 3 && x < xe) { *x = b[bi++]; x += 2; }   // the end of a DOC frame begun in the last block
+        const int nfr = (int)(((il_u32)(xe - x + 1) * 0xAAABu) >> 18);   // whole frames: samples / 3 (samples <= 2^15)
+        if (nfr > 0 || il_mod.on) {
+            la.v = v; la.x = x; la.nfr = nfr; la.ga = ga; la.gb = gb;
+            il_osc_args(&la, 0, L0, inc0); il_osc_args(&la, 1, L1, inc1);
+            la.g4[0] = ga >> 4; la.g4[1] = gb >> 4; la.tanh = IL_TANH + 512;
+            la.sel = 3 * (la.loop[0] ? (la.xn[0] ? 2 : 1) : 0) + (la.loop[1] ? (la.xn[1] ? 2 : 1) : 0);
+            if (il_mod.on) il_mod_args(&la);                  // v0.18: oscillator 2 modulating oscillator 1
+        }
+        if (nfr > 0) {
+            if (il_mod.on) IL_LINE_MOD(&la);                  // v0.18
+            else if (PLAIN) IL_LINE(&la);                     // FWD / TRIG, no boost
+            else if (ga <= 32767 && gb <= 32767) IL_LINE_X(&la);   // the PLAY MODEs, no boost
+            else if (!la.cls[0] && !la.cls[1] && !la.xn[0] && !la.xn[1]) IL_LINE_BF(&la);   // v0.18: a boost, FWD / TRIG, no crossfade
+            else IL_LINE_B(&la);                              // a boost (VOLUME over 0 dB)
+            x += 6 * nfr;
+        }
+    }
+    while (x < xe) {                                          // a frame the block cuts
+        if (bi >= 3) {
+            if (il_mod.on) { static int cut[6]; la.x = cut + 1; la.nfr = 1; IL_LINE_MOD(&la); }   // v0.18: one frame, the bins in v
+            else {
+            int al, ar, bl, br;
+            il_osc<!PLAIN>(v, 0, L0, inc0, &al, &ar);
+            il_osc<!PLAIN>(v, 1, L1, inc1, &bl, &br);
+            if (PLAIN) il_node(&v->node[0], (al * ga) >> 15, (bl * gb) >> 15, v->bin[0]);
+            else il_node(&v->node[0], il_lvl(al, ga), il_lvl(bl, gb), v->bin[0]);
+            }
+            if (xe - x >= 6) { x[0] = b[0]; x[2] = b[1]; x[4] = b[2]; x += 6; continue; }   // a whole DOC frame
+            bi = 0;
+        }
+        while (bi < 3 && x < xe) { *x = b[bi++]; x += 2; }   // a frame cut by the block's edges
+    }
+    v->bi = bi;
+    static int work[22];                                      // (the asm's states and constants: not on the stack either)
+    IlFiltArgs a; a.f = &v->cem[0]; a.ac = &v->ac[0]; a.c = c; a.out = out; a.n = frames; a.gain = v->gain; a.tanh = IL_TANH + 512; a.corr = IL_CORR; a.work = work;
+    IL_FILT(&a);
+}
+
+template <int STEREO, int PLAIN, int FADE>
+static inline void il_run(IlVoice* v, const IlCoef* cp, const IlLayer* L0, const IlLayer* L1, il_u32 inc0, il_u32 inc1,
+                          int ga, int gb, int* out, int frames) {
+    if (!STEREO && !FADE) { il_run_m<PLAIN>(v, cp, L0, L1, inc0, inc1, ga, gb, out, frames); return; }
+    IlCoef c; il_copy(&c, cp, sizeof c);
+    IlCem f0, f1; il_copy(&f0, &v->cem[0], sizeof f0); il_copy(&f1, &v->cem[1], sizeof f1);
+    int ac0 = v->ac[0], ac1 = v->ac[1], bi = v->bi, gain = v->gain;
+    const int gain_to = v->gain_to;
+    for (int k = 0; k < frames; ++k) {
+        if (bi >= 3 && il_mod.on) { il_frame_mod(v, L0, L1, inc0, inc1, ga, gb, STEREO); bi = 0; }   // v0.18
+        else if (bi >= 3) {
+            int al, ar, bl, br;
+            il_osc<!PLAIN>(v, 0, L0, inc0, &al, &ar);
+            il_osc<!PLAIN>(v, 1, L1, inc1, &bl, &br);
+            if (PLAIN) {
+                il_node(&v->node[0], (al * ga) >> 15, (bl * gb) >> 15, v->bin[0]);
+                if (STEREO) il_node(&v->node[1], (ar * ga) >> 15, (br * gb) >> 15, v->bin[1]);
+            } else {
+                il_node(&v->node[0], il_lvl(al, ga), il_lvl(bl, gb), v->bin[0]);
+                if (STEREO) il_node(&v->node[1], il_lvl(ar, ga), il_lvl(br, gb), v->bin[1]);
+            }
+            bi = 0;
+        }
+        if (FADE && gain != gain_to) {                        // the fade: 256 a sample, a block from full to nothing
+            gain += gain < gain_to ? 256 : -256;
+            if ((gain_to - gain) * (gain_to > gain ? 1 : -1) < 0 || gain < 0 || gain > 32767) gain = gain_to;
+        }
+        int y = il_cem(&f0, &c, v->bin[0][bi]);               // Q26, within +-2
+        int d = (y << 3) - ac0; ac0 += ((d >> 11) * IL_C_AC) >> 11;   // Q29: C182 into 15k
+        d = d > ((1 << 29) - 1) ? (1 << 29) - 1 : (d < -(1 << 29) ? -(1 << 29) : d);
+        const int l = gain == 32767 ? d << 2 : ((d >> 14) * gain) << 1;   // Q31 (1.0 of s3: full scale); the fade Q15
+        int r = l;
+        if (STEREO) {
+            y = il_cem(&f1, &c, v->bin[1][bi]);
+            d = (y << 3) - ac1; ac1 += ((d >> 11) * IL_C_AC) >> 11;
+            d = d > ((1 << 29) - 1) ? (1 << 29) - 1 : (d < -(1 << 29) ? -(1 << 29) : d);
+            r = gain == 32767 ? d << 2 : ((d >> 14) * gain) << 1;
+        }
+        out[2 * k] = l; out[2 * k + 1] = r;
+        ++bi;
+    }
+    il_copy(&v->cem[0], &f0, sizeof f0); il_copy(&v->cem[1], &f1, sizeof f1); v->ac[0] = ac0; v->ac[1] = ac1; v->bi = bi; v->gain = gain;
+}
+
+// One block of `frames` samples, two channels interleaved (left, right) into out (Q31). A mono layer pair sounds the
+// same on both sides (one chain, copied).
+static inline void il_render(IlVoice* v, const IlBlock* b, int* out, int frames) {
+    if (!v->sounding) { for (int k = 0; k < 2 * frames; ++k) out[k] = 0; return; }
+    // pitch: positions a DOC frame for each layer, 16.16
+    static IlLayer lay[2];                                    // v0.10: the layers with their crossfade (not on the stack)
+    il_copy(&lay[0], &b->layer[0], sizeof lay[0]); il_copy(&lay[1], &b->layer[1], sizeof lay[1]);
+    il_xf_of(&lay[0], v, 0); il_xf_of(&lay[1], v, 1);
+    const IlLayer* L0 = &lay[0]; const IlLayer* L1 = &lay[1];
+    const il_u32 inc0 = il_tune(L0->st >= 30 && L0->st <= 99 ? il_mulhi(b->step, IL_PITCH[L0->st - 30]) : 0, b->tune[0]);
+    il_u32 inc1 = il_tune(L1->st >= 30 && L1->st <= 99 ? il_mulhi(b->step, IL_PITCH[L1->st - 30]) : 0, b->tune[1]);
+    const int note = il_note_of(b->step);
+    {   // v0.13: the Mirage's detune [33], on oscillator 2's frequency word (x 128 to the 16.16 step), halved under note 52
+        int dt = il_clamp(b->detune, 0, 99);
+        if (note < 52 && dt != 1) dt >>= 1;
+        inc1 += (il_u32)dt << 7;
+    }
+    // the layers' levels (MIX: 0 layer 1 alone, 50 both full, 100 layer 2 alone), Q15
+    const int mix = il_clamp(b->mix, 0, 100);
+    const int ga = il_weight(mix <= 50 ? 32767 : (100 - mix) * 655, b->vol[0]), gb = il_weight(mix >= 50 ? 32767 : mix * 655, b->vol[1]);
+    // the filter: the Mirage's cutoff code (cutoff x 2, + (note - 24) x tracking / 2), resonance
+    const int code = 2 * il_clamp(b->freq, 0, 99) + (((note > 24 ? note - 24 : 0) * il_clamp(b->track, 0, 4)) >> 1);
+    IlCoef c; il_coef(&c, code, b->res);
+    const int stereo = (L0->stereo && L0->frames) || (L1->stereo && L1->frames);
+    il_mod.on = b->mod_amt > 0 && L1->frames;                 // v0.18: oscillator 2 modulating oscillator 1
+    il_u32 inc0m = inc0;
+    if (il_mod.on) {
+        il_mod.type = il_clamp(b->mod_type, 0, IL_MODS - 1); il_mod.amt = (il_clamp(b->mod_amt, 0, 100) * 10486) >> 5;
+        il_mod.start0 = il_start_of(L0); il_mod.dir0 = il_dir_of(L0);
+        il_mod.nq = (int)(L1->nq > 32767u ? 32767u : L1->nq);   // v0.19: oscillator 2's layer at full scale
+        {   // v0.19: FM's index, up to 8 x oscillator 2's step: kq = inc1 x amt x 8 / 2^27 (inc1 x (amt << 8) / 2^32)
+            const il_u32 k = il_mulhi(inc1, (il_u32)il_mod.amt << 8);
+            il_mod.kq = (int)(k > 32767u ? 32767u : k);
+        }
+        if (il_mod.type == IL_MOD_SYNC) { const int c = il_clamp(b->mod_amt, 0, 100) * 24; inc0m = il_tune(il_tune(inc0, c > 1200 ? 1200 : c), c > 1200 ? c - 1200 : 0); }
+    }
+    v->gain_to = b->quiet ? 0 : 32767;
+    const int plain = (L0->mode == IL_FWD || L0->mode == IL_TRIG) && (L1->mode == IL_FWD || L1->mode == IL_TRIG) && ga <= 32767 && gb <= 32767;
+    const int fade = v->gain != v->gain_to;
+#define IL_RUN(S, P, O, N) do { if (fade) il_run<S, P, 1>(v, &c, L0, L1, inc0m, inc1, ga, gb, O, N); else il_run<S, P, 0>(v, &c, L0, L1, inc0m, inc1, ga, gb, O, N); } while (0)
+#define IL_RUNS(O, N) do { if (stereo) { if (plain) IL_RUN(1, 1, O, N); else IL_RUN(1, 0, O, N); } else { if (plain) IL_RUN(0, 1, O, N); else IL_RUN(0, 0, O, N); } } while (0)
+    // v0.13: while oscillator 2 waits for its start, the block runs in two parts: the waiting samples (whole DOC frames
+    // from the note's start), then oscillator 2 starts (at its layer's start) and the rest runs
+    int done = 0;
+    if (v->spare[4]) {
+        const int n1 = (int)v->spare[4] < frames ? (int)v->spare[4] : frames;
+        IL_RUNS(out, n1);
+        v->spare[4] -= (il_u32)n1; done = n1;
+        if (!v->spare[4]) v->on[1] = 1;
+    }
+    if (done < frames) IL_RUNS(out + 2 * done, frames - done);
+#undef IL_RUNS
+#undef IL_RUN
+    // v0.6: at rest when nothing more can come out: both oscillators stopped (or their layer empty), the block's output
+    // and every state of the line, the filter and the coupling under 2^-13 of full scale (-78 dB; the fixed point leaves
+    // a DC rest of about -85 dB: the line's node holds at -1). The states are cleared and render skips the voice (silence)
+    // until the next note (il_begin).
+    if ((!v->on[0] || L0->frames == 0) && (!v->on[1] || L1->frames == 0) && !v->spare[4]) {
+        const int T31 = 1 << 18, T26 = 1 << 13, T14 = 2, T29 = 1 << 16;
+        int rest = 1;
+        for (int k = 0; k < 2 * frames && rest; ++k) if (out[k] > T31 || out[k] < -T31) rest = 0;
+        for (int ch = 0; ch < 2 && rest; ++ch) {
+            for (int i = 0; i < 4; ++i) if (v->cem[ch].s[i] > T26 || v->cem[ch].s[i] < -T26) rest = 0;
+            if (v->node[ch] > T14 || v->node[ch] < -T14 || v->ac[ch] > T29 || v->ac[ch] < -T29) rest = 0;
+        }
+        if (rest) {
+            for (int ch = 0; ch < 2; ++ch) {
+                for (int i = 0; i < 4; ++i) v->cem[ch].s[i] = v->cem[ch].t[i] = 0;
+                v->node[ch] = v->ac[ch] = 0; v->bin[ch][0] = v->bin[ch][1] = v->bin[ch][2] = 0;
+            }
+            v->sounding = 0;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the import
+// The Mirage's sampling path, in fixed point at the analog rate 117.6 kHz (Illusions' own), as Illusions' float classes
+// (src/input.cpp, analog.cpp, output.cpp), Krikor's choice (2026-12-17, "4"): the MIC path with the NE570 held at unity
+// gain (no compression), the clip at its own level:
+//   the OP-1's clip, 16 bits at 44.1 kHz -> x 8/3 polyphase resampling (163 taps) to 117.6 kHz
+//   -> jack: full scale at 2 V x 10^((-26 + drive) / 20) (drive 0..30 dB; v3: DRIVE 0 = v2's +12, where a clip comes out
+//      9.4 dB over its own level; v2 had -38, 2.6 dB under); C72 into R53 + R52 (2.4 Hz); the node is half the jack; the
+//      CR9 / CR10 clamp (5 V) is not reached even at +30 (3.2 V): left out
+//   -> voice 8's CEM3328 as the sampling filter (filter G with its stages over +-4, resonance 0): cutoff code 2 x [74] + $5B with
+//      [74] = 80 + 12 log2(34 / st) (the plugin's pairing of the input filter with the sample time)
+//   -> C182 into 15k (3.2 Hz) -> summer x -3.9k / 15k, its swing (+10.5 / -6.5 V, reached when driven)
+//   -> NE570 at unity gain: C80 into R3 (2.4 Hz), the cell's vCell tanh and the op amp's swing (one table)
+//   -> C70 into R61 (7.1 Hz) -> level shifter x -18k / 6.8k caught by CR6 / CR7 at 5.6 V (table)
+//   -> S/H at t = n x st us (the Mirage's sample time [73], 30..99), linear between two analog samples
+//   -> code = floor(84.83 vbuf + 128), 1..255 (a 0 would end a wavesample on the DOC: stored as 1).
+// Not modelled: the OS's threshold wait (the clip starts at once), the A/D's conversion delay.
+struct IlImp {
+    int hist[64];                 // the resampler's input: input i at hist[i & 31] and hist[(i & 31) + 32], Q14
+    int fed, j;                   // inputs taken; the resampler's next output
+    int km, ks;                   // jack scale: the filter's input argument a22 = (u x km) >> ks
+    int jack_lp;                  // Q26
+    IlCem cem; int gm, sh;        // the sampling filter
+    int ac_lp, cin_lp, c70_lp;    // Q28, Q26, Q27
+    int prev_vbuf;                // Q20
+    int rel, step;                // the next S/H instant relative to the current analog sample, 8.24
+};
+static inline int il_tab20(const int* t, int p, int sh) {      // linear read of a 1025-point table, p in Q(sh)
+    if (p < 0) p = 0;
+    if (p > (1024 << sh) - 1) p = (1024 << sh) - 1;
+    const int i = p >> sh, fr = (p & ((1 << sh) - 1)) >> (sh - 15), a = t[i];
+    return a + (((t[i + 1] - a) * fr) >> 15);
+}
+// drive: 0..30 dB (the knob; the jack's level above includes v3's +12); st: 30..99
+static inline void il_imp_begin(IlImp* m, int drive, int st) {
+    for (int i = 0; i < (int)(sizeof(IlImp) / 4); ++i) ((int*)m)[i] = 0;
+    drive = il_clamp(drive, 0, 30); st = il_clamp(st, 30, 99);
+    m->km = IL_DRIVE_KM[drive]; m->ks = IL_DRIVE_KS[drive];
+    m->gm = IL_I_GM[st - 30]; m->sh = 3 + IL_I_GE[st - 30];
+    m->step = IL_I_STEP[st - 30];
+}
+static inline int il_imp_analog(IlImp* m, int u, unsigned char* out) {   // u: Q15 of the OP-1's full scale
+    const int x26 = (((u >> 1) * m->km) >> (m->ks - 1)) << 4;            // Q22 -> Q26 (|a| <= 7.7); u >> 1: the resampler's
+                                                                         // overshoot past full scale times km would wrap
+    int d = x26 - m->jack_lp; m->jack_lp += ((d >> 11) * IL_I_JACK) >> 11;
+    IlCem* c = &m->cem; const int uu = il_tanh22(d >> 4) << 4, sh = m->sh, gm = m->gm;
+    c->s[0] += il_step(uu - c->t[0], gm, sh, 1 << (sh - 1));       c->t[0] = il_sat4(&c->s[0]);
+    c->s[1] += il_step(c->t[0] - c->t[1], gm, sh, 1 << (sh - 1)); c->t[1] = il_sat4(&c->s[1]);
+    c->s[2] += il_step(c->t[1] - c->t[2], gm, sh, 1 << (sh - 1)); c->t[2] = il_sat4(&c->s[2]);
+    c->s[3] += il_step(c->t[2] - c->t[3], gm, sh, 1 << (sh - 1)); c->t[3] = il_sat4(&c->s[3]);
+    d = (c->s[3] << 2) - m->ac_lp; m->ac_lp += ((d >> 11) * IL_I_AC) >> 11;            // Q28 (s3 within +-4)
+    const int vs20 = il_tab20(IL_SUMMER, (((d >> 14) * 14343) >> 3) + (16 << 24), 19);  // summer 1.75084 x, its swing; Q20
+    d = (vs20 << 6) - m->cin_lp; m->cin_lp += ((d >> 11) * IL_I_CIN) >> 11;           // C80 into R3, Q26
+    const int vout20 = il_tab20(IL_COMP_OUT, -(d >> 2) + (16 << 24), 19);              // unity gain: -cin, the cell, the swing
+    d = (vout20 << 7) - m->c70_lp; m->c70_lp += ((d >> 11) * IL_I_C70) >> 11;          // Q27
+    const int vbuf20 = il_tab20(IL_SHIFT, (d >> 3) + (8 << 24), 18);
+    int n = 0;
+    while (m->rel <= 0) {
+        const int f = m->rel + (1 << 24);
+        const int v = m->prev_vbuf + ((((vbuf20 - m->prev_vbuf) >> 6) * (f >> 13)) >> 5);
+        out[n++] = (unsigned char)il_clamp((((v >> 8) * IL_CODE_SLOPE) >> 22) + 128, 1, 255);
+        m->rel += m->step;
+    }
+    m->rel -= 1 << 24;
+    m->prev_vbuf = vbuf20;
+    return n;
+}
+// `count` clip samples (16 bits, `stride` apart) in, the codes out; answers how many (at most count x 0.76 + 2). The
+// resampler's output j is the analog sample j - 27: il_imp_finish follows the last chunk.
+static inline int il_imp_feed(IlImp* m, const short* src, int stride, int count, unsigned char* out) {
+    int n = 0;
+    for (int i = 0; i < count; ++i, src += stride) {
+        const int q = *src >> 1;
+        m->hist[m->fed & 31] = q; m->hist[(m->fed & 31) + 32] = q; ++m->fed;
+        while ((3 * m->j) >> 3 < m->fed) {
+            const int base = (3 * m->j) >> 3; const short* h = IL_POLY[(3 * m->j) & 7];
+            const int* x = m->hist + (base & 31) + 32;
+            int acc = 0;
+            for (int t = 0; t < 21; ++t) acc += h[t] * x[-t];
+            if (m->j >= IL_POLY_DELAY) n += il_imp_analog(m, acc >> 14, out + n);
+            ++m->j;
+        }
+    }
+    return n;
+}
+static inline int il_imp_finish(IlImp* m, unsigned char* out) {
+    const short zero = 0; int n = 0;
+    for (int j = 0; j < 12; ++j) n += il_imp_feed(m, &zero, 0, 1, out + n);
+    return n;
+}
