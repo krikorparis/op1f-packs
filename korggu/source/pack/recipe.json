@@ -1,0 +1,54 @@
+{
+  "about": "korggu: a chromatic tuner as an effect in the unit's own lists (a sound's shift + T3, and the master's on the mixer), on a green Vectrex-style vector screen, named for the love of Korg's and Boss's pedal tuners. Switched on it listens and lets the sound through; a click of the red knob mutes it, as a Boss pedal does; T3 switches it off. Its page shows the note (C D E or DO RE MI: shift + the ochre knob), a needle over +-50 cents, a strobe, the frequency and the deviation to a tenth of a cent, and a burst when the note stays within a cent. The knobs: REF (A4, 430.0-450.0 Hz; on its page turned by the pack, 0.1 Hz a slow detent, 1 Hz fast; shift + a click of the blue knob: 440.0), TRANSPOSE (-12..+12 semitones added to the note shown), GATE (how loud a sound must be: -80..-20 dBFS) and SPEED (how fast the reading follows). On its page a click of the red knob switches THRU / MUTE (THRU by default), a click of the grey knob the source: the sound through the effect, or the unit's mic or line in (OS 1.7.3's input block). It listens only while its page is up. The ear (YIN, then the period refined over up to 3400 frames) runs on the display thread; the audio thread only copies the block and mutes, in Blackfin assembly. v0.2 BETA by Krikor (v0.1: muted by default, never released). It stands on the unit's punch: a sound saved with it keeps punch's name and knobs, switched off, and plays dry on a unit without the pack. It changes no place of the firmware; it reads the input block of OS 1.7.3.",
+  "name": "korggu",
+  "version": 2,
+  "interface": 1,
+  "build": "build_korggu",
+  "sources": [
+    "mine/korggu/korggu.cpp",
+    "mine/korggu/korggu_bfin.s",
+    "mine/korggu/korggu_card.s"
+  ],
+  "works_with": [],
+  "serves": [],
+  "exports": [],
+  "pictures": [],
+  "card": {
+    "level": 10,
+    "frame": "korggu_frame",
+    "pick": null,
+    "pictures": false,
+    "input": "korggu_input",
+    "asks": [
+      {
+        "kind": "effect",
+        "name": "korggu",
+        "rides": "punch",
+        "mono": false,
+        "tails": false,
+        "wagons": true,
+        "cycles": 6000,
+        "state_bytes": 16,
+        "state_align": 4,
+        "process": "korggu_process",
+        "reset": null,
+        "shown": "korggu_shown",
+        "params": [
+          {"name": "ref", "low": 4300, "high": 4500, "start": 4400},
+          {"name": "transpose", "low": -12, "high": 12, "start": 0},
+          {"name": "gate", "low": 0, "high": 100, "start": 40},
+          {"name": "speed", "low": 0, "high": 100, "start": 50}
+        ],
+        "more": [
+          {"name": "notation", "low": 0, "high": 1, "start": 0},
+          {"name": "source", "low": 0, "high": 1, "start": 0},
+          {"name": "mute", "low": 0, "high": 1, "start": 0}
+        ]
+      }
+    ]
+  },
+  "marks": [],
+  "named": true,
+  "sum": true,
+  "path": null
+}
