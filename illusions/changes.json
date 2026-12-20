@@ -4,8 +4,11 @@
    "version": 29,
    "date": "2026-12-20",
    "items": [
-    "The page's centre shows the sound's values (as set; it still moves only while the sound plays): FREQ lights the neon sign イリュージョン on the bridge, RESO sends up to three waves from the tower's antenna, OSC2 DETUNE lights windows on the hall under the sign and rings on the pyramid.",
-    "LAYER MIX dims the capsule column of the layer it leans away from, AUTO PAN lights the podium's line from the middle out, and the advanced page's modulation puts red marks on the right hall's ribs (x ring, - fm, | am, / sync).",
+    "The page's centre shows the sound's values as set; it still moves only while the sound plays.",
+    "FREQ lights the neon sign (Illusion in katakana) on the bridge; RESO sends up to three waves from the tower's antenna.",
+    "OSC2 DETUNE lights windows on the hall under the sign and rings on the pyramid.",
+    "LAYER MIX dims the capsule column of the layer it leans away from; AUTO PAN lights the podium's line from the middle out.",
+    "The advanced page's modulation puts red marks on the right hall's ribs (x ring, - fm, | am, / sync).",
     "The scene rebalanced: the small block and the pyramid on the left, the modulation hall right of the tower. The sound is unchanged."
    ]
   },
@@ -13,7 +16,8 @@
    "version": 27,
    "date": "2026-12-19",
    "items": [
-    "The page's centre redrawn as line art in the style of the pack's picture: a capsule tower after the Nakagin Capsule Tower and halls after the Kyoto International Conference Center, with the same Escher motions and little people; notes light the portholes.",
+    "The page's centre redrawn as line art in the style of the pack's picture, with the same Escher motions and little people.",
+    "A capsule tower after the Nakagin Capsule Tower and halls after the Kyoto International Conference Center; notes light the portholes.",
     "The centre costs about half as much to draw while the sound plays; the pack is 9 KB smaller. The sound is unchanged."
    ]
   },
@@ -21,7 +25,8 @@
    "version": 26,
    "date": "2026-12-19",
    "items": [
-    "Keys and velocity pages (from EDIT, press orange): the two layers split or crossfaded across the keyboard, with an octave each; velocity to layer mix, to OSC2 DETUNE and to the modulation, each with a return at key-up.",
+    "Keys and velocity pages (from EDIT, press orange): the two layers split or crossfaded across the keyboard, with an octave each.",
+    "Velocity to layer mix, to OSC2 DETUNE and to the modulation, each with a return at key-up.",
     "The sound list's Illusions folder: empty, and test sounds that bring their own samples (fade pad, ring pan, saw loop, sine).",
     "fbwd loops: the loop crossfade now also smooths each turn of the loop (up to half the loop at each turn).",
     "LOOP: loop points turned without shift land on the nearest peak or trough of the wave; with shift (zoomed) they go anywhere.",
