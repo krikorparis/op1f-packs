@@ -46,11 +46,12 @@
 extern "C" void rm_chan_bfin(const struct RmChanArgs* a);
 extern "C" unsigned rm_udiv_bfin(unsigned n, unsigned d, int sh);
 extern "C" void rm_car_bfin(struct RmCarArgs* a);
+extern "C" void rm_take_bfin(const struct RmTakeArgs* a);   // v0.13
 #endif
 
 typedef unsigned int rm_u32;
 
-enum { RM_FRAMES = 64, RM_MAGIC = 0x4d463132,           // "MF12" (v0.12: tc became tu, RM_AUDIO_LEAK - carrier)
+enum { RM_FRAMES = 64, RM_MAGIC = 0x4d463133,           // "MF13" (v0.13; v0.12: tu)
        RM_SNAP_BLOCKS = 256 };                           // 0.37 s of the same audio on both sides: the right follows the left
 
 struct RmChan {
@@ -86,6 +87,7 @@ struct RmState {
     rm_u32 rails;              // samples the last block took past the rails (the assembly counts them)
     rm_u32 rail_n;             // samples the assembly ran in the last block
     rm_u32 hot;                // 1: the last block ran the loop with the rails inline (DRIVE clipping most samples)
+    int peak_side[2];          // v0.13: the drive stage's peak of the last block, each side (the eye's balance)
 };
 
 // The knob values and the more values, in the effect's own numbers.
@@ -93,7 +95,25 @@ struct RmState {
 //   amount 0..100, drive 0..100, range 0/1 (LO/HI), wave 0/1 (sine/square), offset 0..100 (v0.8: 0..90 degrees, a
 //   quarter of a cycle at most; v0.3-v0.7 went to half a cycle, which cancels in a mono sum), external: 1 when `ext`
 //   carries the carrier
-struct RmValues { int freq, mix, rate, amount, drive, range, wave, offset; };
+struct RmValues { int freq, mix, rate, amount, drive, range, wave, offset, cwave, source; rm_u32 note_inc; };
+// v0.15: note_inc, RANGE NOTE's carrier as the pack worked it out (rm_note_inc: the lowest synth note held, or the last,
+// times the ratio), 0 while no note was heard (LO with FREQ plays then). Not read in the other ranges.
+// v0.13 (Krikor 2026-12-20): range 0 LO, 1 HI (as before), 2 SLOW (0.05-6 Hz; "+LO" on the page); wave (the LFO's)
+// 0 sine, 1 square (as before), 2 triangle (U9A's); cwave (the carrier's, new) 0 sine (the pair's tanh, v0.12's),
+// 1 triangle (U10A's, before the pair: the start since the first build's test, Krikor). The square carrier and RANGE
+// SYNC of the first build are gone (Krikor 2026-12-20).
+enum { RM_RANGE_LO = 0, RM_RANGE_HI = 1, RM_RANGE_SLOW = 2, RM_RANGE_NOTE = 3, RM_RANGES = 4, RM_WAVE_SINE = 0, RM_WAVE_SQUARE = 1, RM_WAVE_TRI = 2,
+       RM_CWAVE_SINE = 0, RM_CWAVE_TRI = 1 };
+// v0.13: source (shift + red click), what is modulated by what. The live input (`ext`: the mic, the headset's mic or
+// line in) is needed by all but NORMAL; with none, NORMAL plays. 0 and 1 keep v0.12's values (INT, EXT).
+//   NORMAL           the unit's signal x the internal carrier (v0.12's INT)
+//   IN_CARRIER       the unit's signal x the live input (v0.12's EXT)
+//   IN_X_WAVE        the live input x the internal carrier (the unit's signal is not heard)
+//   IN_SIG_X_WAVE    the live input plus the unit's signal (a saturating sum) x the internal carrier
+//   SIG_CARRIER      the live input x the unit's signal (the signal through the carrier's pair, as v0.12's EXT)
+// MIX's dry side is what is modulated.
+enum { RM_SRC_NORMAL = 0, RM_SRC_IN_CARRIER = 1, RM_SRC_IN_X_WAVE = 2, RM_SRC_IN_SIG_X_WAVE = 3, RM_SRC_SIG_CARRIER = 4,
+       RM_SOURCES = 5 };
 enum { RM_FREQ_TOP = 8000, RM_FREQ_FINE = 3, RM_OFFSET_TOP = 100 };   // 8000 >> 3 = v0.7's 1000
 
 static inline int rm_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -117,6 +137,33 @@ static inline int rm_carrier(rm_u32 phase) {
     int i = (int)(phase >> 23), f = (int)((phase >> 15) & 255u);
     int t0 = RM_CARRIER[i], t1 = RM_CARRIER[i + 1];
     return t0 + (((t1 - t0) * f) >> 8);
+}
+
+// v0.13: the same from a pair table (RM_CARRIER2, RM_CTRI2): the step in the high half, the value in the low.
+// For RM_CARRIER2 the same to the bit as rm_carrier (the step is RM_CARRIER[i + 1] - RM_CARRIER[i]).
+static inline int rm_carrier2(const int* t2, rm_u32 phase) {
+    int e = t2[phase >> 23], f = (int)((phase >> 15) & 255u);
+    return (int)(short)(e & 0xffff) + (((e >> 16) * f) >> 8);
+}
+
+// v0.13: the live input takes the unit's signal's place (IN_X_WAVE, SIG_CARRIER), or is added to it with saturation
+// (IN_SIG_X_WAVE): `ext` interleaved stereo, left and right planar, Q1.31.
+static inline int rm_sat_add(int a, int b) {
+    int s = (int)((rm_u32)a + (rm_u32)b);
+    if (((a ^ s) & (b ^ s)) < 0) s = a < 0 ? (int)0x80000000u : 0x7fffffff;
+    return s;
+}
+struct RmTakeArgs { int* left; int* right; const int* ext; rm_u32 frames; rm_u32 add; };   // v0.13: rm_take_bfin's
+static inline void rm_take_input_c(int* left, int* right, const int* ext, rm_u32 frames, int add) {
+    if (add) for (rm_u32 k = 0; k < frames; ++k) { left[k] = rm_sat_add(left[k], ext[2 * k]); right[k] = rm_sat_add(right[k], ext[2 * k + 1]); }
+    else for (rm_u32 k = 0; k < frames; ++k) { left[k] = ext[2 * k]; right[k] = ext[2 * k + 1]; }
+}
+static inline void rm_take_input(int* left, int* right, const int* ext, rm_u32 frames, int add) {
+#if defined(__bfin__) && defined(RM_ASM)
+    if (frames) { RmTakeArgs a; a.left = left; a.right = right; a.ext = ext; a.frames = frames; a.add = (rm_u32)(add != 0);
+                  rm_take_bfin(&a); return; }
+#endif
+    rm_take_input_c(left, right, ext, frames, add);
 }
 
 // A phase step of `base` raised by `oct` octaves (Q16, either sign), held below 16 kHz.
@@ -176,6 +223,7 @@ static inline void rm_start(RmState* s, const RmValues* v) {
     s->same = RM_SNAP_BLOCKS;                    // both channels start equal
     s->lk_on = 0; s->lk_key = 0; s->lk_period = 0; s->lk_n = 0; s->lk_ph = 0; s->lk_notes = 0; s->lk_div = -1;
     s->rails = 0; s->rail_n = 0; s->hot = 0;
+    s->peak_side[0] = s->peak_side[1] = 0;
 }
 
 // ---------------------------------------------------------------- v0.11: the LFO locked to the unit's tempo
@@ -185,11 +233,15 @@ static inline void rm_start(RmState* s, const RmValues* v) {
 // The phase runs free (FREE) or is set back to the cycle's start, the LFO's lowest, at each note begun (NOTES).
 enum { RM_DIVS = 7, RM_GROUPS = 3, RM_PHASES = 2, RM_GROUP_NORMAL = 0, RM_GROUP_DOTTED = 1, RM_GROUP_TRIPLET = 2,
        RM_PHASE_FREE = 0, RM_PHASE_NOTES = 1, RM_DIV_START = 2 };
+// v0.13 (Krikor 2026-12-20, after the first build): PHASE RST is FREE or MIDI NOTE again (no grid of the tempo), and
+// MIDI NOTE sets the LFO back to its cycle's start whether it is locked or free (the LFO's sync and PHASE RST are
+// independent).
 // What the card hands the sound about the clock, once a block.
 //   lock      1: locked; div 0..6 (1 bar .. 1/64), group, phase as above
 //   period    the effect block's: a 96th of a beat in samples x 2^18; 0: no tempo (the LFO then runs free)
 //   notes     a count of the notes begun on this place's instrument (NOTES: a change sets the phase back)
-struct RmClock { int lock, div, group, phase; rm_u32 period, notes; };
+struct RmClock { int lock, div, group, phase; rm_u32 period, notes;
+};
 
 // floor((n x 2^sh) / d) for 0 < d < 2^31, the quotient under 2^32, by shifts and subtractions: the Blackfin has no
 // divide, and no pack offers libgcc's (the Gristleizer's gz_udiv). A few a block, only while locked.
@@ -260,6 +312,7 @@ static inline int rm_lock_block(RmState* s, const RmClock* c, rm_u32 frames) {
     s->l_phase = rm_udiv(s->lk_ph, s->lk_n, 32);
     return 1;
 }
+
 
 // The fixed output soft clipper, Q15 in (any size the sum reaches, about +/-3 full scale) to Q15 out: linear up to
 // 0.9 full scale, then 0.9 + 0.1 x tanh((x - 0.9) / 0.1), whose slope at the knee is 1. The tanh table ends at
@@ -388,16 +441,19 @@ static inline int rm_same(const int* a, const int* b, rm_u32 n) {
 
 // v0.12: the carrier pass. rm_carrier_c is the reference; on the unit rm_car_bfin (ringmod_chan_bfin.h) does the same
 // to the bit. mode 0: the internal carrier, one side; 1: both sides, the right OFFSET (off ramping by off_step); 2: the
-// live input's stereo words (phase, c_inc, off then left as they are).
+// live input's stereo words (phase, c_inc, off then left as they are). v0.13: car2 the wave's pair table (RM_CARRIER2,
+// or RM_CTRI2, the caller's choice); mode 3: the unit's own signal (left, right: two arrays) as mode 2's.
 struct RmCarArgs {
     int* tu0; int* tu1; rm_u32 frames;
     rm_u32 phase, c_inc; int inc_step; rm_u32 off; int off_step;
     const int* car2; const int* tanh2; const int* ext; rm_u32 mode;
+    const int* left; const int* right;   // v0.13, mode 3: the unit's signal as the carrier (SIGNAL AS CARRIER)
 };
 #if defined(__bfin__) && defined(RM_ASM)
 static_assert(__builtin_offsetof(RmCarArgs, phase) == 12 && __builtin_offsetof(RmCarArgs, off) == 24
               && __builtin_offsetof(RmCarArgs, car2) == 32 && __builtin_offsetof(RmCarArgs, ext) == 40
-              && __builtin_offsetof(RmCarArgs, mode) == 44, "RmCarArgs: gen_rm.py's offsets");
+              && __builtin_offsetof(RmCarArgs, mode) == 44 && __builtin_offsetof(RmCarArgs, left) == 48
+              && __builtin_offsetof(RmCarArgs, right) == 52, "RmCarArgs: gen_rm.py's offsets");
 #endif
 static inline void rm_carrier_c(RmCarArgs* a) {
     int* tc0 = a->tu0;
@@ -411,16 +467,24 @@ static inline void rm_carrier_c(RmCarArgs* a) {
         }
         return;
     }
+    if (a->mode == 3) {                                    // v0.13: the unit's signal, planar
+        for (rm_u32 k = 0; k < a->frames; ++k) {
+            tc0[k] = RM_AUDIO_LEAK - rm_tanh(((a->left[k] >> 16) * RM_EXT_ARG) >> 16);
+            tc1[k] = RM_AUDIO_LEAK - rm_tanh(((a->right[k] >> 16) * RM_EXT_ARG) >> 16);
+        }
+        return;
+    }
+    const int* t2 = a->car2;
     if (a->mode == 0) {
         for (rm_u32 k = 0; k < a->frames; ++k) {
-            tc0[k] = RM_AUDIO_LEAK - rm_carrier(phase);
+            tc0[k] = RM_AUDIO_LEAK - rm_carrier2(t2, phase);
             phase += c_inc;
             c_inc += (rm_u32)a->inc_step;
         }
     } else {
         for (rm_u32 k = 0; k < a->frames; ++k) {
-            tc0[k] = RM_AUDIO_LEAK - rm_carrier(phase);
-            tc1[k] = RM_AUDIO_LEAK - rm_carrier(phase + off);
+            tc0[k] = RM_AUDIO_LEAK - rm_carrier2(t2, phase);
+            tc1[k] = RM_AUDIO_LEAK - rm_carrier2(t2, phase + off);
             phase += c_inc;
             c_inc += (rm_u32)a->inc_step;
             off += (rm_u32)a->off_step;
@@ -430,7 +494,7 @@ static inline void rm_carrier_c(RmCarArgs* a) {
 }
 static inline void rm_carrier_pass(RmCarArgs* a) {
 #if defined(__bfin__) && defined(RM_ASM)
-    if (a->frames) { a->car2 = RM_CARRIER2; a->tanh2 = RM_TANH2; rm_car_bfin(a); return; }
+    if (a->frames) { a->tanh2 = RM_TANH2; rm_car_bfin(a); return; }   // v0.13: car2 set by the caller (the wave); mode 3
 #endif
     rm_carrier_c(a);
 }
@@ -450,18 +514,35 @@ static inline void rm_block_clock(RmState* s, int* left, int* right, rm_u32 fram
     if (!rm_lock_block(s, clk, frames)) {                  // v0.11: locked, the clock sets the phase
         rm_u32 l_inc = rm_raise((rm_u32)RM_INC_LFO, rm_clamp(v->rate, 0, 1000) * RM_OCT_RATE + s->drift_l);
         s->l_phase += l_inc << 6;
+        // v0.13 (Krikor 2026-12-20: the LFO's sync and PHASE RST are independent): MIDI NOTE sets the free LFO back too
+        if (clk && clk->phase == RM_PHASE_NOTES) {
+            if (clk->notes != s->lk_notes) s->l_phase = 0;
+            s->lk_notes = clk->notes;
+        }
     }
     int lt = rm_triangle(s->l_phase), lfo;
-    if (v->wave) lfo = (s->l_phase & 0x80000000u) ? 32767 : -32767;
+    if (v->wave == RM_WAVE_SQUARE) lfo = (s->l_phase & 0x80000000u) ? 32767 : -32767;
+    else if (v->wave == RM_WAVE_TRI) lfo = rm_clamp(lt, -32767, 32767);       // v0.13: U9A's triangle as it is
     else lfo = rm_clamp((rm_tanh((lt * 11469) >> 16) * RM_SINE_NORM) >> 15, -32767, 32767);
     s->lfo = lfo;
 
-    int oct = ((rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_FREQ) >> RM_FREQ_FINE)
-            + (((lfo >> 1) * (rm_clamp(v->amount, 0, 100) * RM_OCT_AMOUNT)) >> 14)
-            + s->drift_c;
-    rm_u32 inc = rm_raise(v->range ? (rm_u32)RM_INC_HI : (rm_u32)RM_INC_LO, oct);
-    rm_u32 a = inc >> 16;
-    inc -= ((a * a) >> 16) * (rm_u32)RM_SCHMITT;           // the Schmitt trigger's delay
+    int range = rm_clamp(v->range, 0, RM_RANGES - 1);
+    int lfo_oct = ((lfo >> 1) * (rm_clamp(v->amount, 0, 100) * RM_OCT_AMOUNT)) >> 14;
+    rm_u32 inc;
+    int exact = range == RM_RANGE_NOTE && v->note_inc != 0u;
+    if (exact) {                                           // v0.15: on the note, in tune: no drift, no Schmitt delay
+        inc = lfo_oct ? rm_raise(v->note_inc, lfo_oct) : v->note_inc;   // the LFO still sweeps it (AMOUNT 0: exact)
+    } else if (range == RM_RANGE_SLOW) {                   // v0.13: 0.05-6 Hz
+        int oct = ((rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_SLOW) >> RM_FREQ_FINE) + lfo_oct + s->drift_c;
+        inc = rm_raise((rm_u32)RM_INC_SLOW, oct);
+    } else {
+        int oct = ((rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_FREQ) >> RM_FREQ_FINE) + lfo_oct + s->drift_c;
+        inc = rm_raise(range == RM_RANGE_HI ? (rm_u32)RM_INC_HI : (rm_u32)RM_INC_LO, oct);
+    }
+    if (!exact) {
+        rm_u32 a = inc >> 16;
+        inc -= ((a * a) >> 16) * (rm_u32)RM_SCHMITT;       // the Schmitt trigger's delay
+    }
     if (s->c_inc == 0) s->c_inc = inc;
     int inc_step = ((int)(inc - s->c_inc)) >> 6;
     rm_u32 c_inc = s->c_inc, phase = s->c_phase;
@@ -474,15 +555,24 @@ static inline void rm_block_clock(RmState* s, int* left, int* right, rm_u32 fram
     int c_to = RM_COMP[rm_clamp(v->drive, 0, 100)], c_step = (c_to - s->comp_c) >> 6;
     int peak = 0;                                          // this block's own peak (v0.9: kept apart for the page)
 
+    // ---- v0.13: the source. What the channel passes take in (left, right) and what the carrier is.
+    int src = ext ? rm_clamp(v->source, 0, RM_SOURCES - 1) : RM_SRC_NORMAL;
+    const int* car = 0;                                    // the carrier from audio (the pair's tanh), 0: the oscillator
+    int car_planar = 0;
+    if (src == RM_SRC_IN_CARRIER) car = ext;
+    else if (src == RM_SRC_SIG_CARRIER) car_planar = 1;    // the unit's signal, read before the input takes its place
+
     // ---- carrier pass (shared)
     int* tc0 = s->tu[0];
     int* tc1 = s->tu[1];
     int one_carrier;
     RmCarArgs ca;                                          // v0.12: the pass by itself (rm_carrier_pass)
     ca.tu0 = tc0; ca.tu1 = tc1; ca.frames = frames; ca.phase = phase; ca.c_inc = c_inc; ca.inc_step = inc_step;
-    ca.off = off; ca.off_step = off_step; ca.car2 = 0; ca.tanh2 = 0; ca.ext = ext;
-    if (ext) {
-        ca.mode = 2;
+    ca.off = off; ca.off_step = off_step; ca.ext = ext; ca.left = left; ca.right = right;
+    ca.car2 = v->cwave == RM_CWAVE_TRI ? RM_CTRI2 : RM_CARRIER2;
+    ca.tanh2 = RM_TANH2;
+    if (car || car_planar) {
+        ca.mode = car ? 2 : 3;
         rm_carrier_pass(&ca);
         one_carrier = 0;
         // the oscillator keeps turning unheard, so that it comes back in step
@@ -500,31 +590,37 @@ static inline void rm_block_clock(RmState* s, int* left, int* right, rm_u32 fram
         one_carrier = 0;
         off = off_to;
     }
+    if (src >= RM_SRC_IN_X_WAVE) rm_take_input(left, right, ext, frames, src == RM_SRC_IN_SIG_X_WAVE);
+    ext = (car || car_planar) ? ext : 0;                   // the channel passes' EXT loop: tu from audio (up to 32,779)
 
-    // ---- channel passes
+    // ---- channel passes (v0.13: each side's peak kept apart, for the eye's balance; the LEVEL lamp takes the larger)
+    int pk[2]; pk[0] = 0; pk[1] = 0;
     int mono_audio = rm_same(left, right, frames);
     if (one_carrier && mono_audio) {
         if (s->same < (rm_u32)RM_SNAP_BLOCKS) {
             ++s->same;                                    // still settling: both sides, so the right has no jump
-            rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
-            rm_channel(s, &s->ch[1], right, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
+            rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &pk[0]);
+            rm_channel(s, &s->ch[1], right, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &pk[1]);
             if (s->same == (rm_u32)RM_SNAP_BLOCKS) rm_copy_chan(&s->ch[1], &s->ch[0]);
         } else {
             rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, right != left ? right : 0, s->mix_f, f_step, s->drive_g,
-                       g_step, s->comp_c, c_step, &peak);          // v0.12: the right side written by the same pass
+                       g_step, s->comp_c, c_step, &pk[0]);         // v0.12: the right side written by the same pass
+            pk[1] = pk[0];
             rm_copy_chan(&s->ch[1], &s->ch[0]);
         }
     } else {
         s->same = 0;
-        rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &peak);
+        rm_channel(s, &s->ch[0], left, tc0, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step, s->comp_c, c_step, &pk[0]);
         rm_channel(s, &s->ch[1], right, one_carrier ? tc0 : tc1, frames, ext != 0, 0, s->mix_f, f_step, s->drive_g, g_step,
-                   s->comp_c, c_step, &peak);
+                   s->comp_c, c_step, &pk[1]);
     }
 
     s->c_phase = phase;
     s->c_inc = inc;
     s->offset = off;
     s->mix_f = f_to; s->drive_g = g_to; s->comp_c = c_to;
+    peak = pk[0] > pk[1] ? pk[0] : pk[1];
+    s->peak_side[0] = pk[0]; s->peak_side[1] = pk[1];
     s->hit = peak;
     rm_pick_loop(s);
     int held = rm_mulq15(s->peak, 32667);                  // 64 frames of the 0.47 s release
@@ -535,14 +631,51 @@ static inline void rm_block(RmState* s, int* left, int* right, rm_u32 frames, co
     rm_block_clock(s, left, right, frames, v, ext, 0);
 }
 
+// v0.15 (Krikor 2026-12-20): RANGE NOTE's ratios, stepped by grey turns: /4 /3 /2 x1 x2 .. x8 (each keeps the sidebands
+// on a harmonic series: of the note, or of the note 1, 1.58 or 2 octaves below)
+enum { RM_RATIOS = 11, RM_RATIO_START = 3 };
+static const unsigned char RM_RATIO_N[RM_RATIOS] = { 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8 };
+static const unsigned char RM_RATIO_Q[RM_RATIOS] = { 4, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1 };
+static const rm_u32 RM_RATIO_MOST[RM_RATIOS] = { 1558000000u, 1558000000u, 1558000000u, 1558000000u, 779000000u, 519333333u,
+                                                  389500000u, 311600000u, 259666666u, 222571428u, 194750000u };   // 16 kHz / n
+// The carrier's phase step for MIDI note `note` (0..127, A4 69 = 440 Hz) times ratio `r`: within 0.03 cent of equal
+// temperament. Above the carrier's top (16 kHz) an octave down at a time, so it stays in tune. No 64-bit product.
+static inline rm_u32 rm_note_inc(int note, int r) {
+    int k = rm_clamp(note, 0, 127) - 120, sh = 0;
+    while (k < 0) { k += 12; ++sh; }
+    rm_u32 inc = (rm_u32)RM_NOTE_TOP[k] >> sh;
+    r = rm_clamp(r, 0, RM_RATIOS - 1);
+    rm_u32 q = RM_RATIO_Q[r], m = RM_RATIO_N[r];
+    if (q == 2u) inc >>= 1;
+    else if (q == 4u) inc >>= 2;
+    else if (q == 3u) inc = (inc >> 16) * 21845u + (((inc & 0xffffu) * 21845u + 21845u) >> 16);
+    while (inc > RM_RATIO_MOST[r]) inc >>= 1;               // 16 kHz / n (rm_raise's top)
+    return inc * m;
+}
+
 // What the page shows, from the display thread: the carrier and LFO frequency in tenths of a hertz.
 static inline rm_u32 rm_tenths(rm_u32 inc) {      // inc x 44100 x 10 / 2^32
     return (((inc >> 16) * 27563u) >> 12) + (((inc & 0xffffu) * 27563u + (1u << 27)) >> 28);   // 441000 / 2^32 = 27563 / 2^28
 }
 
+// v0.13: the carrier's phase step as FREQ and RANGE set it (no LFO, no drift), for the page; and hundredths of a hertz
+// for steps under 10 Hz (inc x 4,410,000 / 2^32 = (inc >> 8) x 17,227 >> 16, inc under 2^20)
+static inline rm_u32 rm_carrier_inc(const RmValues* v) {
+    rm_u32 inc;
+    if (v->range == RM_RANGE_SLOW) inc = rm_raise((rm_u32)RM_INC_SLOW, (rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_SLOW) >> RM_FREQ_FINE);
+    else inc = rm_raise(v->range == RM_RANGE_HI ? (rm_u32)RM_INC_HI : (rm_u32)RM_INC_LO, (rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_FREQ) >> RM_FREQ_FINE);
+    rm_u32 a = inc >> 16;
+    return inc - ((a * a) >> 16) * (rm_u32)RM_SCHMITT;
+}
+static inline rm_u32 rm_hundredths(rm_u32 inc) {
+    if (inc >= (1u << 20)) return 100000u;
+    return ((inc >> 8) * 17227u + 32768u) >> 16;
+}
+
 static inline rm_u32 rm_carrier_tenths(const RmValues* v) {
-    int oct = (rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_FREQ) >> RM_FREQ_FINE;
-    rm_u32 inc = rm_raise(v->range ? (rm_u32)RM_INC_HI : (rm_u32)RM_INC_LO, oct);
+    rm_u32 inc;
+    if (v->range == RM_RANGE_SLOW) inc = rm_raise((rm_u32)RM_INC_SLOW, (rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_SLOW) >> RM_FREQ_FINE);
+    else inc = rm_raise(v->range ? (rm_u32)RM_INC_HI : (rm_u32)RM_INC_LO, (rm_clamp(v->freq, 0, RM_FREQ_TOP) * RM_OCT_FREQ) >> RM_FREQ_FINE);
     rm_u32 a = inc >> 16;
     inc -= ((a * a) >> 16) * (rm_u32)RM_SCHMITT;
     return rm_tenths(inc);

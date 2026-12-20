@@ -12,3 +12,5 @@ extern "C" void new_chan_c(void* ch, int* audio, const int* tu, unsigned n, int 
     rm_channel_c((RmChan*)ch, audio, tu, n, f0, fs, g0, gs, c0, cs, pk);
 }
 extern "C" unsigned new_hot(void* st) { return ((RmState*)st)->hot; }
+extern "C" unsigned new_rails_offset(void) { return __builtin_offsetof(RmState, rails); }
+extern "C" unsigned new_note_inc(int note, int ratio) { return rm_note_inc(note, ratio); }   // v0.15

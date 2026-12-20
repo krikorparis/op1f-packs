@@ -1,14 +1,63 @@
-{"changes": [
-  {"version": 12, "date": "2026-12-17", "items": [
-    "The sound now runs as hand-written Blackfin assembly: about half the CPU of v11, the same sound sample for sample.",
-    "Nothing changed in the controls or on the page; sounds saved with v11 open as they were."
-  ]},
-  {"version": 11, "date": "2026-12-15", "items": [
-    "First beta, by Krikor.",
-    "Blue click locks the LFO to the tempo: blue steps 1 bar to 1/64; ochre click picks normal, dotted or triplet.",
-    "Shift + blue click sets PHASE RST: FREE, or NOTES (the LFO starts again at each note).",
-    "LFO RATE and FREQ shown in Hz and kHz; DRIVE (shift + red) shown in dB.",
-    "Carrier from the mic, headset mic or line in (grey click); the radio, USB and resampling are not used.",
-    "MIX and DRIVE back on the red knob, bottom right, as the unit's own effects."
-  ]}
-]}
+{
+  "changes": [
+    {
+      "version": 15,
+      "date": "2026-12-20",
+      "items": [
+        "v0.15b: under the eye, SOURCE is drawn as icons, carrier first: mic -> keys, wave -> mic, wave -> mic + keys, keys -> mic; nothing in NORMAL. The sound is unchanged.",
+        "RANGE NOTE (grey press: +LO, LO, HI, NOTE): the carrier follows the synth's notes; in a chord the lowest wins, released it goes to the next lowest, with none held it keeps the last.",
+        "In NOTE, grey turns step the ratio: /4 /3 /2 x1 (start) x2 .. x8. FREQ shows the note and ratio, e.g. A4 x3.",
+        "AMOUNT's LFO still sweeps the carrier in NOTE; AMOUNT 0 is in tune. Drum notes are ignored.",
+        "MIX is now a horizontal bar and the bottom row sits lower, lined up with the top row.",
+        "Outside NOTE the sound is v14's, sample for sample."
+      ]
+    },
+    {
+      "version": 14,
+      "date": "2026-12-20",
+      "items": [
+        "v0.14c: top left reads LFO with its rate, with or without shift; a quaver and phase sign light up in PHASE RST MIDI NOTE.",
+        "Shift + grey turn: the carrier's wave, triangle (new sounds) or sine. The square carrier is gone.",
+        "Grey press: RANGE, +LO (0.05-6 Hz), LO, HI; written small beside the carrier's wave. SYNC is gone.",
+        "Shift + blue press: PHASE RST, free or MIDI note, locked or free LFO. The tempo grid is gone.",
+        "Shift + blue turns: the LFO's wave, sine, triangle or square.",
+        "With shift held, the top right still shows FREQ, the carrier's wave and the range.",
+        "The page costs less to draw.",
+        "Sounds saved with v12 now start with the triangle carrier; with the sine, v12's sound is unchanged sample for sample."
+      ]
+    },
+    {
+      "version": 13,
+      "date": "2026-12-20",
+      "items": [
+        "Shift + orange press: SOURCE. Normal, input as carrier, input x wave, input + signal x wave, signal as carrier (mic or line in).",
+        "Grey press: the carrier's wave, sine, triangle or square; shift + blue press: the LFO's wave, sine, triangle or square.",
+        "RANGE (shift + grey): +LO (0.05-6 Hz), LO, HI and SYNC: the carrier at a division of the tempo, still swept by the LFO.",
+        "In SYNC, grey turns step 8 bars to 1/256; shift + grey press: normal, dotted or triplet.",
+        "PHASE RST moved to shift + blue turns: free, MIDI note, 1/16, 1/8, 1/4, 1/2 bar, 1 bar, 2 bars; locked or free LFO.",
+        "The eye follows the sound (balance, level, hits); its colour follows the carrier's frequency.",
+        "The sound at v12's settings is v12's sample for sample; sounds saved with a free LFO and NOTES now restart on notes."
+      ]
+    },
+    {
+      "version": 12,
+      "date": "2026-12-17",
+      "items": [
+        "The sound now runs as hand-written Blackfin assembly: about half the CPU of v11, the same sound sample for sample.",
+        "Nothing changed in the controls or on the page; sounds saved with v11 open as they were."
+      ]
+    },
+    {
+      "version": 11,
+      "date": "2026-12-15",
+      "items": [
+        "First beta, by Krikor.",
+        "Blue click locks the LFO to the tempo: blue steps 1 bar to 1/64; ochre click picks normal, dotted or triplet.",
+        "Shift + blue click sets PHASE RST: FREE, or NOTES (the LFO starts again at each note).",
+        "LFO RATE and FREQ shown in Hz and kHz; DRIVE (shift + red) shown in dB.",
+        "Carrier from the mic, headset mic or line in (grey click); the radio, USB and resampling are not used.",
+        "MIX and DRIVE back on the red knob, bottom right, as the unit's own effects."
+      ]
+    }
+  ]
+}

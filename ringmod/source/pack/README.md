@@ -1,4 +1,172 @@
-# ringmod ("The Ring"): the MF-102 ring modulator as an OP-1 field effect (v0.12 BETA by Krikor)
+# ringmod ("The Ring"): the MF-102 ring modulator as an OP-1 field effect (v0.15b BETA by Krikor)
+## v0.15b BETA by Krikor (2026-12-20): SOURCE under the eye as icons
+
+- Page only (Krikor's mock-up `_work/v015_preview/input_modes_mockup_krikor.png`, rule in TRANSFER_V015.md): the
+  carrier first, an arrow, then what it modulates. INPUT AS CARRIER mic -> keys; INPUT x WAVE wave -> mic; INPUT +
+  SIGNAL x WAVE wave -> mic + keys; SIGNAL AS CARRIER keys -> mic; NORMAL nothing (with or without shift).
+- mic = the input's icon (mic, headset, line) in RME_RING's colour; red crossed socket while the input is not open.
+  keys, the carrier's wave (triangle / sine), arrow, plus: white. Krikor (after the first preview): 20 % smaller.
+  Sizes: input icons 26 (were 32, same drawing grid), keys 22x16, wave 24x10 (own picture; the labels keep 30x13),
+  arrow 16x10, plus 9x9, line 1.7 px, 6 px apart; centred on x 240, middle y 190 (ICON_Y 177).
+- Switched off: the line drawn dimmed with the page (v0.15 hid it). Before the sound has run with the new SOURCE: the
+  input the unit reports (v0.15 showed the words alone).
+- gen_page.py: the five SOURCE words removed (other words renumbered by name); RMP_SRC_KEYS / ARROW / PLUS /
+  WAVE_SINE / WAVE_TRI added. Masks 141,997 -> 133,266 bytes. ringmod.cpp: DIM_TEXT removed (unused).
+- Sound: ringmod_process, ringmod_note, rm_chan_bfin, rm_car_bfin, rm_take_bfin, rm_udiv_bfin and every table
+  compile to the same assembly as v0.15's (only the log string differs in ringmod_input's section). Card version 15
+  kept; log "version 15b ready".
+- Page (`frame_bench`, new `SRC=n` to bench a SOURCE with the input heard; cycles a frame, v0.15 -> v0.15b):
+  NORMAL 601,396 -> 601,376, shift 685,883 -> 659,448; INPUT AS CARRIER 682,080 -> 642,768 (shift 740,151 ->
+  700,840); INPUT x WAVE 668,924 -> 632,726; INPUT + SIGNAL x WAVE 693,845 -> 652,941 (shift 751,916 -> 711,013);
+  SIGNAL AS CARRIER 686,370 -> 642,768.
+- glue_test 134 (sanitized too): the four lines, centring, carrier wave, closed socket in every mode, not yet heard,
+  off dimmed, widest line (121 px) 51 px clear of DRIVE's 30.7dB. Sheet: `page_preview_v15b_source_sheet.png`.
+
+## v0.15 BETA by Krikor (2026-12-20): RANGE NOTE; MIX drawn horizontally
+
+- **RANGE NOTE** (the grey click: +LO -> LO -> HI -> NOTE): the carrier follows MIDI notes of the synth (not audio
+  pitch). In a chord the lowest note wins; released, the next lowest held; none held, the last note stays. Grey turns
+  step the ratio a detent a step: /4 /3 /2 x1 x2 .. x8 (start x1). AMOUNT's LFO still sweeps it; AMOUNT 0 = in tune
+  (equal temperament, A4 = 440 Hz, within 0.03 cent; above 16 kHz an octave down at a time). No drift and no Schmitt
+  delay in NOTE. Drum notes (host 1) are ignored. The notes held are cleared when the unit's mode changes (the base
+  may end notes without telling); the last note stays. Before any note: "-" and LO with FREQ plays.
+  - DSP: `RmValues.note_inc` (worked out once a block in C, as every range's step); `rm_note_inc`, `RM_NOTE_TOP`
+    (gen_tables.py), `RM_RATIO_N/Q/MOST`. The per-sample passes (the assembly) are unchanged.
+  - Pack: a 128-bit set of held notes in `ringmod_note`; the step recomputed only when the note or ratio changes.
+  - More value 10 = "ratio" 0..10 from 3; RANGE 0..3; card version 15; log "version 15 ready".
+- **Page:** FREQ shows the note and ratio ("A4 x3", "-" before any note) with NOTE small by the carrier's wave, with or
+  without shift. v0.14c's top left kept (LFO, its wave, quaver + phase sign).
+- **MIX horizontal** (Krikor 2026-12-20, as the Gristleizer v0.1.7): the bottom row lowered 18 px (labels 140,
+  values 162; were 122 / 144), its values ending 24 px above the bottom; MIX's bar is 12 upright lines (2 px, pitch
+  5) in the value's rows, ending at x 456, lit from the left. Layout: gen_page.py `L` (BAR_X / BAR_TOP gone; NUM_DY,
+  NUM_H added, checked against the numerals). Sheet: `page_preview_v15_mix_sheet.png`.
+- **Proofs** (GNU Blackfin simulator, toolchain rebuilt from source; crush = recorded hash, v0.14c rebuilt byte for
+  byte):
+  - `run_sim13.sh 400 48 10000` (v0.12's settings, against v0.12's C): 2,433,328 samples, 633,600 state words, 10,000
+    fuzz runs, 0 differ. `run_host13.sh 600 48 100000`: 3,651,114 samples, 0 differ.
+  - `run_sim_v15old.sh 400 64` (new; v0.15 with the assembly against v0.14c's C, every setting v0.14 had):
+    3,235,782 samples, 4,172,800 state words, 0 differ. `run_host_v15old.sh 600 256`: 19,417,434 samples, 0 differ.
+  - `run_sim_v13.sh 400 64` (asm = C, now with RANGE NOTE, random notes and ratios): 3,235,782 samples, 4,172,800
+    state words, 0 differ.
+- **CPU** (simulator, `bench13.sh`, cycles a 64-frame block): every case +15 against v0.14c (the NOTE test once a
+  block), e.g. stereo 14,514 (14,499), worst INPUT AS CARRIER DRIVE 100 loud 20,552 (20,537). NOTE C3 x3: 14,470
+  (AMOUNT 0), 14,520 (AMOUNT 40). Page (`frame_bench`): 601,396 cycles a frame without shift (v0.14c 594,985: NOTE's
+  code ~400, the horizontal bar ~6,000), shift 685,883 (685,540).
+- glue_test 130 (sanitized too), test_dsp, test_clock 35 pass.
+- Built: see PROGRESS.md (`_work/v015_build/`).
+
+## v0.14c (Krikor 2026-12-20): the LFO's corner the same with or without shift
+
+- Top left, with or without shift: "LFO" ("RATE" left out), the LFO's wave, then a quaver and a phase sign (phi),
+  white while PHASE RST is MIDI NOTE (shift + blue click), dark grey while FREE; under them the rate, or the division
+  while locked. The shift page's PHASE RST text is gone (`phase_text` removed).
+- gen_page.py: word "LFO" appended (other words keep their numbers), RMP_SYM_NOTE 10x16, RMP_SYM_PHI 13x16.
+- The sound untouched: ringmod_process's Blackfin code is the same as v0.14b's. Card version 14 kept, log "version 14c".
+- glue_test 113 (sanitized too). Page in the simulator: 0.595M cycles a frame (v0.14b 0.597M), shift 0.686M (0.701M).
+- Built: 181,692 bytes, sha256 dcf62d18...7fd2fd1f9. Sheet: `page_preview_v14c_sheet.png`.
+
+## v0.14b (Krikor 2026-12-20, after v0.14's build): the carrier's wave on shift + grey turns
+
+- Shift + grey turns: the carrier's wave, clockwise triangle, anticlockwise sine (held at the ends), as v0.12's shift
+  turns of a two-way value. Shift + grey click is no longer taken (left to the unit). RANGE: the grey click only.
+- With shift held, the top right shows what it shows without shift: FREQ's value, the carrier's wave and RANGE small
+  (it showed RANGE alone). The page with shift costs a little more (simulator 0.70M cycles a frame, 0.64M before:
+  FREQ's value is painted there too); without shift, unchanged.
+- The sound is untouched (ringmod.cpp only: the controls and the page); card version 14 kept, the log says
+  "version 14b ready". glue_test 111 (sanitized too). Built: 180,988 bytes, sha256 67fb360f...403a78b1.
+
+
+## v0.14 BETA by Krikor (2026-12-20): after his test of v0.13
+
+Krikor's changes, from his test of v0.13 (the rest stays v0.13's):
+- The carrier's wave: triangle (the recipe's start) or sine, on shift + grey click. The square (and RM_CSQR2) is gone.
+- RANGE on the grey click: +LO, LO, HI, round. Written small (the words LO / HI / +LO) left of the carrier's wave,
+  over FREQ. Shift + grey turns still step it (+LO, LO, HI, held at the ends). RANGE SYNC is gone (rm_sync_base,
+  rm_clock_len, the state's ck_*).
+- PHASE RST: FREE or MIDI NOTE (RM_PHASES 2), on shift + blue click as v0.11-v0.12; MIDI NOTE acts locked or free
+  (v0.13). The grid of the tempo is gone (rm_grid_block, the state's g_*). RmState 668 bytes (v0.13 708).
+- The LFO's wave on shift + blue turns again: sine, triangle, square, held at the ends.
+- More values: still 12, none moved. 10 and 11 (v0.13's SYNC division and group) are "unused 10", "unused 11", 0..1.
+  Highs: range 2, phase 1, carrier wave 1 (start 1, triangle). The base holds a stored value to these, so a v0.13
+  sound with SYNC opens as +LO, a grid PHASE RST as MIDI NOTE, the square carrier as triangle. A v0.12 sound (9
+  values) gets the start for the carrier: triangle.
+
+The page cost. Unit logs of 2026-12-20 (same states): ringmod's frame call least ~4.66 ms in v0.13 against ~2.19 ms
+in v0.12; ours idle 5157/5845/10424 us against 2947/4598/7060. In the simulator with the helpers modelled in C
+(`bfin_opt/frame_bench/`), v0.12 and v0.13 cost the same (~0.61M cycles a frame), so the difference is in something
+the simulator does not model. What v0.13 added that only the unit can price: two more `op1f_more_get` a frame (4, v0.12
+2) and the iris as keyed `op1f_paint_block` (key 1, 3,444 pixels; v0.12: unkeyed rows, 2,250). v0.14 takes both out:
+- the more values read once a frame with `op1f_more_heard` (the header: it "waits for nothing and takes no mask");
+  `op1f_more_get` only when a click or turn changes one (0 a frame when idle; v0.12 had 2);
+- the iris painted as v0.12, a row a call cut to its own span, key -1 (the picture's pixels inside the span hold no
+  key pixel, so the picture is the same as v0.13's).
+Simulator: v0.14 ~0.60M cycles a frame (v0.13 0.61M, v0.12 0.62M); 0 gets, 12 heard, 56 unkeyed blocks. Whether that
+was the unit's cost: the next log's `frame call` lines.
+
+Proofs (2026-12-20):
+- At v0.12's settings (sine carrier), v0.14 = v0.12 to the bit: simulator `run_sim13.sh 400 48 10000` 2,433,328 samples,
+  633,600 state words, 10,000 fuzz runs, 0 differ; host `run_host13.sh 600 48 100000` 3,651,114 samples, 0 differ.
+- v0.14's own paths, assembly against C: `run_sim_v13.sh 400 64` 3,238,686 samples, 4,172,800 state words, 0 differ.
+- glue_test 111 checks (also with ASan / UBSan), test_clock 35/35, test_dsp pass.
+- Simulator cycles a block (bench13.sh): stereo 14,499; triangle 14,499; +LO 14,487; LFO locked + MIDI NOTE 14,924;
+  SIGNAL AS CARRIER d100 19,418 (v0.13 19,454).
+- Object (Blackfin, open-field flags): text 171,636 bytes (v0.13 175,452); wants only op1f_*.
+
+## v0.13 BETA by Krikor (2026-12-20): sources, waves, SYNC, PHASE RST grid, the eye following the audio
+
+Card version 13. The log says `ringmod: version 13 ready (The Ring v0.13 BETA by Krikor, 708 bytes of state a place:
+...)`. Krikor's brief: `../../TRANSFER_V013.md`; his answers and the previews: `../../_work/v013_preview/PREVIEW_V013.md`.
+
+**At v0.12's settings the sound is v0.12's to the bit.** The settings are: NORMAL / INPUT AS CARRIER, sine waves,
+RANGE LO / HI, PHASE RST FREE, or NOTES with the LFO locked, any DRIVE, MIX, OFFSET or lock.
+- Simulator, `bfin_opt/run_sim13.sh 400 48 10000`: 2,431,108 samples, 633,600 state words, 10,000 fuzz runs, 0 differ.
+- Computer, `run_host13.sh 600 48 100000`: 3,647,046 samples, 0 differ.
+
+The new features' assembly is their C to the bit: `run_sim_v13.sh 400 64`, 3,237,058 samples and 4,428,800 state
+words, 0 differ.
+
+The page and its knobs:
+
+| Knob | Turn | Shift + turn | Click | Shift + click |
+|---|---|---|---|---|
+| blue (key 54) | LFO RATE (locked: division) | PHASE RST: FREE, MIDI NOTE, 1/16, 1/8, 1/4, 1/2 bar, 1 bar, 2 bars | LFO lock | LFO wave: sine > triangle > square |
+| ochre (55) | AMOUNT | OFFSET | LFO group (locked) | the unit's |
+| grey (56) | FREQ (SYNC: division 8 bars .. 1/256) | RANGE: +LO, LO, HI, SYNC | carrier wave: sine > triangle > square | SYNC's group (in SYNC) |
+| red (57) | MIX | DRIVE | the unit's | SOURCE: normal > input as carrier > input x wave > input + signal x wave > signal as carrier |
+
+- **More values:** 12 (v0.12: 9). The carrier wave, SYNC's division and SYNC's group are added at the end. SOURCE,
+  WAVE, RANGE and PHASE keep v0.12's values 0 and 1. RANGE: 0 LO, 1 HI, 2 +LO, 3 SYNC. WAVE (the LFO's): 0 sine,
+  1 square, 2 triangle.
+- **SOURCE** (`ringmod_dsp.h`, `RM_SRC_*`): the carrier pass's new mode 3 reads the unit's signal, planar (SIGNAL AS
+  CARRIER). `rm_take_input` / `rm_take_bfin` puts the live input in the signal's place, or adds it with 32-bit
+  saturation (INPUT + SIGNAL). With no input (not mic or line), NORMAL plays and the page shows the red crossed socket.
+- **Waves:** the carrier's triangle (U10A, full scale less the leak, 0.43 dB RMS under the sine) and square (U7, ± the
+  sine's RMS, edges over two table steps). Pair tables `RM_CTRI2`, `RM_CSQR2`; the carrier pass reads whichever the
+  wave picks, at no cost. The LFO's triangle is U9A's.
+- **+LO:** 0.05-6 Hz (`RM_INC_SLOW`, `RM_OCT_SLOW`). FREQ shows hundredths under 1 Hz.
+- **SYNC** (`rm_sync_base`): the division's frequency (2^40 / its length, worked out when the division, group or tempo
+  changes), raised by the LFO's sweep and the drift as the other ranges are. Free phase. With no tempo it plays LO.
+- **PHASE RST** (`rm_grid_block`): the grid counts samples from the tape's start, or from the effect's start. Each
+  line sets the LFO to its cycle's start, locked or free. MIDI NOTE now also resets the free LFO (Krikor: the LFO's
+  sync and PHASE RST are independent).
+- **The eye:** follows each side's drive-stage peak (balance), the level (up), and hits (dart and blink). The
+  carrier's own blinks are gone. The inside's colour is the carrier as it plays (black > purple > red, log scale),
+  with solarised bands under 6 Hz in step with its phase. The iris's corners are keyed out (op1f_paint_block's key).
+- **Page cost:** only the base's name is covered (measured with op1f_paint_text on a canvas of 0), not rows 0-35
+  across the screen. The iris rows that lie wholly inside the lids go as one block. Calls and pixels a frame are at
+  or below v0.12's on the same scene (`_work/v013_preview`).
+- **Gain:** v0.12's (Krikor dropped the +9 dB ceiling and kept v0.12's dry / ring balance).
+- **Simulator cycles a block** (`bfin_opt/bench13.sh`):
+  - The worst case is INPUT AS CARRIER at DRIVE 100, loud: 20,574 (v0.12: 20,451).
+  - SIGNAL AS CARRIER, DRIVE 100: 19,454. INPUT + SIGNAL x WAVE: 15,194. INPUT x WAVE: 14,901 (mono mic 8,582).
+  - SYNC: 14,607. Stereo at DRIVE 0: 14,537 (v0.12: 14,428).
+- **Memory:** the state is 708 bytes (1,024 asked). The tables grow by 4 KB. The page's masks go 127.2 -> 138.1 KB.
+  The object's text 153.9 -> 175.5 KB.
+- **Tests:**
+  - glue_test 114/114 (also under address and undefined-behaviour sanitizers); test_clock 35/35; test_dsp passes
+    (also sanitized).
+  - Blackfin build with open-field's flags: only op1f_* wanted (op1f_paint_text is new), no helper, no memcpy.
+- **Not done:** built on the Mac and run on the unit. "cycles" stays 70,000 until the unit's log.
 
 ## v0.12 BETA by Krikor (2026-12-17): the sound in Blackfin assembly, about half the CPU
 

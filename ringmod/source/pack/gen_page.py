@@ -14,9 +14,9 @@ ROBOTO = '/usr/share/fonts/truetype/google-fonts/ofl/roboto/Roboto[wdth,wght].tt
 L = dict(
     LEFT_X=24, RIGHT_X=456,            # left column's left edge, right column's right edge
     TOP_LABEL_Y=22, TOP_VALUE_Y=44,    # top row: label, numerals' top
-    LOW_LABEL_Y=122, LOW_VALUE_Y=144,  # bottom row
-    BAR_X=436, BAR_TOP=148, BAR_LINES=12, BAR_PITCH=5, BAR_W=20,   # the MIX bar (right, bottom)
-    ICON_Y=174,                        # the live input's icon, under the eye (EXT only)
+    LOW_LABEL_Y=140, LOW_VALUE_Y=162,  # bottom row; v0.15 (Krikor, as the Gristleizer v0.1.7): the top row's place mirrored (were 122 / 144)
+    BAR_LINES=12, BAR_PITCH=5, BAR_W=2, NUM_DY=10, NUM_H=28,   # v0.15: MIX's bar horizontal, 12 upright lines in the value's rows (the numerals' top and height: '0')
+    ICON_Y=177,                        # the SOURCE line under the eye (v0.15b: pictures, 20 % smaller), the input's icon's top (middle y 190)
     PHASE_X=96, PHASE_VALUE_Y=56,      # v0.11: PHASE RST beside the wave on the shift page (label, then its word)
 )
 
@@ -30,9 +30,17 @@ def font(size, weight, width=75):
 
 BIG = font(40, 150)                    # the numerals: thin and condensed, as the unit's pages (v0.4: 54 -> 40 px)
 SMALL = font(17, 420)                  # the labels: small capitals
-DIGITS = '0123456789.k-%LOHIz/TdB'    # v0.9: LO / HI in the numerals' size (Krikor); v0.11: Hz, kHz, 1/16T, dB
+DIGITS = '0123456789.k-%LOHIz/TdBFRENSYC+ADGx# '  # v0.9: LO / HI in the numerals' size (Krikor); v0.11: Hz, kHz, 1/16T, dB;
+                                           # v0.13: FREE, NOTE (PHASE RST), +LO, SYNC (RANGE)
 WORDS = ['FREQ', 'MIX', 'LFO RATE', 'AMOUNT', 'RANGE', 'DRIVE', 'WAVE', 'OFFSET', 'LO', 'HI', 'SINE', 'SQR',
-         'OFF', 'HZ', 'KHZ', 'SHIFT', 'PHASE', 'FREE', 'NOTES']   # v0.11: PHASE RST's
+         'OFF', 'HZ', 'KHZ', 'SHIFT', 'PHASE', 'FREE', 'NOTES',   # v0.11: PHASE RST's
+         # v0.13 (Krikor 2026-12-20): PHASE RST on shift + blue, the grid's bars, the carrier's sync, the five sources
+         'PHASE RST', 'MIDI', 'BAR', 'BARS',
+         # v0.15b (Krikor 2026-12-20): the five sources' words are gone; the SOURCE line under the eye is drawn as
+         # pictures (the input's icon, keys, the carrier's small wave, an arrow, a plus): see "the SOURCE line" below
+         '+LO',   # v0.14: the range written small beside the carrier's wave
+         'NOTE',  # v0.15: RANGE NOTE, written small beside the carrier's wave
+         'LFO']   # v0.14c (Krikor): the blue knob's label, "RATE" left out
 
 def glyph(ch, f):
     im = Image.new('L', (120, 120)); d = ImageDraw.Draw(im)
@@ -58,12 +66,13 @@ def word(text, f):
 # follow OS 1.7.3's input word 0x11902e48 as the pack mictrig reads it: 0 mic (headset mic when byte 0x8490cc92 is not
 # 0), 1 line in, 2 radio, 3 USB, 4 resampling; then one for a value not known, and one crossed for EXT while the input
 # is not open.
-ICON = 32
+ICON = 26                                      # v0.15b (Krikor): 20 % smaller (was 32), drawn on the same 32 grid
+ICON_GRID = 32
 ICONS = ['MIC', 'HEADSET', 'LINE', 'RADIO', 'USB', 'RESAMPLE', 'INPUT', 'CLOSED']
 
 def icon(kind):
     S = 8                                      # drawn 8x larger, then reduced: smooth one-weight lines
-    im = Image.new('L', (ICON * S, ICON * S)); d = ImageDraw.Draw(im)
+    im = Image.new('L', (ICON_GRID * S, ICON_GRID * S)); d = ImageDraw.Draw(im)
     w = int(2.2 * S)                           # the line's weight, about two screen pixels
     def P(*pts): return [(x * S, y * S) for x, y in pts]
     def rect(x0, y0, x1, y1, r=0): d.rounded_rectangle(P((x0, y0), (x1, y1))[0] + P((x1, y1))[0], radius=r * S, outline=255, width=w)
@@ -131,7 +140,7 @@ words = []
 for i, t in enumerate(WORDS):
     wd = word(t, SMALL); words.append((t, wd))
     out.append(carray('RMP_W%d' % i, wd['data']))
-out.append('enum { ' + ', '.join('RMW_%s = %d' % (t.replace(' ', '_'), i) for i, t in enumerate(WORDS)) + ', RMW_COUNT = %d };' % len(WORDS))
+out.append('enum { ' + ', '.join('RMW_%s = %d' % (t.replace(' + ', ' plus ').replace('+', 'PLUS_').replace(' ', '_'), i) for i, t in enumerate(WORDS)) + ', RMW_COUNT = %d };' % len(WORDS))
 out.append('static const RmWord RMP_WORD[%d] = {' % len(WORDS) + ', '.join(
     '{%d,%d,%d,RMP_W%d}' % (wd['dy'], wd['w'], wd['h'], i) for i, (_, wd) in enumerate(words)) + '};')
 
@@ -148,6 +157,7 @@ import cairocffi as cairo
 WAVE_W, WAVE_LINE = 58, 2.2
 G0 = glyph('0', BIG)
 WAVE_H, WAVE_DY = G0['h'], G0['dy']
+assert (L['NUM_DY'], L['NUM_H']) == (G0['dy'], G0['h']), 'v0.15: NUM_DY / NUM_H must be the numerals\' rows'
 def wave_pic(kind):
     s_ = cairo.ImageSurface(cairo.FORMAT_A8, WAVE_W, WAVE_H); c = cairo.Context(s_)
     c.set_line_width(WAVE_LINE); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_MITER)
@@ -165,10 +175,110 @@ def wave_pic(kind):
     c.stroke(); s_.flush()
     st = s_.get_stride(); d = bytes(s_.get_data())
     return bytes(d[y * st + x] for y in range(WAVE_H) for x in range(WAVE_W))
-out.append(carray('RMP_WAVE_SINE', wave_pic('SINE')))
-out.append(carray('RMP_WAVE_SQR', wave_pic('SQR')))
-out.append('enum { RMP_WAVE_W = %d, RMP_WAVE_H = %d, RMP_WAVE_DY = %d };' % (WAVE_W, WAVE_H, WAVE_DY))
-icon_bytes += 2 * WAVE_W * WAVE_H
+# v0.13: the small waves beside the labels (LFO RATE, FREQ, PHASE RST): sine, triangle, square, one thin line
+SW_W, SW_H, SW_LINE = 30, 13, 1.6
+def small_wave(kind):
+    s_ = cairo.ImageSurface(cairo.FORMAT_A8, SW_W, SW_H); c = cairo.Context(s_)
+    c.set_line_width(SW_LINE); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_MITER)
+    m = SW_LINE / 2 + 0.5; top, bot = m, SW_H - m; mid = SW_H / 2; x0, x1 = m, SW_W - m
+    if kind == 'SINE':
+        for i in range(61):
+            x = x0 + (x1 - x0) * i / 60; y = mid - (mid - m) * math.sin(2 * math.pi * i / 60)
+            (c.move_to if i == 0 else c.line_to)(x, y)
+    elif kind == 'TRI':
+        q = (x1 - x0) / 4
+        c.move_to(x0, mid); c.line_to(x0 + q, top); c.line_to(x0 + 3 * q, bot); c.line_to(x1, mid)
+    else:
+        q = (x1 - x0) / 4
+        c.move_to(x0, mid); c.line_to(x0, top); c.line_to(x0 + 2 * q, top); c.line_to(x0 + 2 * q, bot)
+        c.line_to(x1, bot); c.line_to(x1, mid)
+    c.stroke(); s_.flush()
+    st = s_.get_stride(); d = bytes(s_.get_data())
+    return bytes(d[y * st + x] for y in range(SW_H) for x in range(SW_W))
+for k in ('SINE', 'TRI', 'SQR'):
+    out.append(carray('RMP_SW_' + k, small_wave(k)))
+out.append('enum { RMP_SW_W = %d, RMP_SW_H = %d };' % (SW_W, SW_H))
+icon_bytes += 3 * SW_W * SW_H
+# v0.13: v0.9's big wave pictures (the shift page's WAVE) are gone: the small waves beside the labels show it
+# v0.14c (Krikor 2026-12-20): beside the LFO's label, a quaver (croche: MIDI note) and a phase sign (phi), lit while
+# PHASE RST is MIDI NOTE (shift + blue click), dim while FREE. One thin line like the small waves; drawn here.
+SYM_H = 16
+def sym(kind):
+    w = 10 if kind == 'NOTE' else 13
+    s_ = cairo.ImageSurface(cairo.FORMAT_A8, w, SYM_H); c = cairo.Context(s_)
+    c.set_line_width(1.6); c.set_line_cap(cairo.LINE_CAP_ROUND)
+    if kind == 'NOTE':                     # a filled head leaning, its stem up on the right, one flag
+        c.save(); c.translate(3.6, 12.6); c.rotate(-0.45); c.scale(3.3, 2.4); c.arc(0, 0, 1, 0, 2 * math.pi); c.restore(); c.fill()
+        c.move_to(6.4, 11.6); c.line_to(6.4, 1.2); c.stroke()
+        c.move_to(6.4, 1.2); c.curve_to(7.2, 4.2, 9.6, 4.6, 8.8, 8.6); c.stroke()
+    else:                                  # phi: a ring crossed by a stroke taller than it
+        c.arc(6.5, 8.0, 4.6, 0, 2 * math.pi); c.stroke()
+        c.move_to(6.5, 0.9); c.line_to(6.5, 15.1); c.stroke()
+    s_.flush(); st = s_.get_stride(); d = bytes(s_.get_data())
+    return w, bytes(d[y * st + x] for y in range(SYM_H) for x in range(w))
+for k in ('NOTE', 'PHI'):
+    w_, data = sym(k)
+    out.append(carray('RMP_SYM_' + k, data))
+    out.append('enum { RMP_SYM_%s_W = %d };' % (k, w_))
+    icon_bytes += len(data)
+out.append('enum { RMP_SYM_H = %d };' % SYM_H)
+
+# v0.15b (Krikor 2026-12-20): the SOURCE line under the eye as pictures, the carrier first, joined by an arrow:
+# INPUT AS CARRIER mic -> keys; INPUT x WAVE wave -> mic; INPUT + SIGNAL x WAVE wave -> mic + keys; SIGNAL AS CARRIER
+# keys -> mic; NORMAL nothing. Mic = the input's icon above; wave = the small waves above (RMP_SW_*). Drawn here: keys
+# (a small keyboard, white keys filled, the black keys left empty so the page shows through), the arrow and the plus,
+# in one line of the small waves' weight.
+def pic(w, h, draw):
+    s_ = cairo.ImageSurface(cairo.FORMAT_A8, w, h); c = cairo.Context(s_)
+    draw(c); s_.flush(); st = s_.get_stride(); d = bytes(s_.get_data())
+    return bytes(d[y * st + x] for y in range(h) for x in range(w))
+KEYS_W, KEYS_H = 22, 16                        # v0.15b (Krikor): 20 % smaller than the first preview's 27 x 20
+def keys(c):
+    whites, gap = 4, 1.2                       # four white keys with a gap between them
+    kw = (KEYS_W - gap * (whites - 1)) / whites
+    for i in range(whites):
+        x = i * (kw + gap)
+        c.rectangle(x, 0, kw, KEYS_H)
+    c.fill()
+    c.set_operator(cairo.OPERATOR_CLEAR)       # three black keys, cut out over the gaps, 3/5 down
+    bw = kw * 0.56
+    for i in range(1, whites):
+        x = i * (kw + gap) - gap / 2
+        c.rectangle(x - bw / 2, 0, bw, KEYS_H * 0.6)
+    c.fill()
+ARROW_W, ARROW_H, SRC_LINE = 16, 10, 1.7      # 20 % smaller (were 20 x 12, 2.0)
+def arrow(c):
+    c.set_line_width(SRC_LINE); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_ROUND)
+    m = SRC_LINE / 2 + 0.5; mid = ARROW_H / 2
+    c.move_to(m, mid); c.line_to(ARROW_W - m, mid); c.stroke()
+    c.move_to(ARROW_W - m - 4.4, m); c.line_to(ARROW_W - m, mid); c.line_to(ARROW_W - m - 4.4, ARROW_H - m); c.stroke()
+PLUS_W = 9                                      # 20 % smaller (was 11)
+def plus(c):
+    c.set_line_width(SRC_LINE); c.set_line_cap(cairo.LINE_CAP_BUTT)
+    h = PLUS_W / 2
+    c.move_to(0, h); c.line_to(PLUS_W, h); c.move_to(h, 0); c.line_to(h, PLUS_W); c.stroke()
+# the carrier's wave in the line: the small wave 20 % smaller (24 x 10), its own picture (the labels keep 30 x 13)
+SRCW_W, SRCW_H = 24, 10
+def src_wave(kind):
+    def draw(c):
+        c.set_line_width(SRC_LINE); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_MITER)
+        m = SRC_LINE / 2 + 0.5; top, bot = m, SRCW_H - m; mid = SRCW_H / 2; x0, x1 = m, SRCW_W - m
+        if kind == 'SINE':
+            for i in range(61):
+                x = x0 + (x1 - x0) * i / 60; y = mid - (mid - m) * math.sin(2 * math.pi * i / 60)
+                (c.move_to if i == 0 else c.line_to)(x, y)
+        else:
+            q = (x1 - x0) / 4
+            c.move_to(x0, mid); c.line_to(x0 + q, top); c.line_to(x0 + 3 * q, bot); c.line_to(x1, mid)
+        c.stroke()
+    return draw
+for name, w_, h_, fn in (('KEYS', KEYS_W, KEYS_H, keys), ('ARROW', ARROW_W, ARROW_H, arrow), ('PLUS', PLUS_W, PLUS_W, plus),
+                         ('WAVE_SINE', SRCW_W, SRCW_H, src_wave('SINE')), ('WAVE_TRI', SRCW_W, SRCW_H, src_wave('TRI'))):
+    data = pic(w_, h_, fn)
+    out.append(carray('RMP_SRC_' + name, data))
+    icon_bytes += len(data)
+out.append('enum { RMP_SRC_KEYS_W = %d, RMP_SRC_KEYS_H = %d, RMP_SRC_ARROW_W = %d, RMP_SRC_ARROW_H = %d, RMP_SRC_PLUS_W = %d, '
+           'RMP_SRC_WAVE_W = %d, RMP_SRC_WAVE_H = %d, RMP_SRC_GAP = 6 };' % (KEYS_W, KEYS_H, ARROW_W, ARROW_H, PLUS_W, SRCW_W, SRCW_H))
 
 # ---------------------------------------------------------------- the eye (gen_eye.py, v0.6: red, purple, dark blue)
 out.append('static const unsigned short RME_PAL[%d] = {%s};' % (len(E.PAL), ','.join(str(E.rgb565(c)) if c else '0' for c in E.PAL)))
@@ -190,8 +300,14 @@ for y in range(E.IH):
     xs = [x for x in range(E.IW) if E.IRIS[y * E.IW + x] != E.rgb565(E.PAL[E.INSIDE])]
     irs += [min(xs), max(xs) + 1] if xs else [0, 0]
 out.append(carray('RME_IRIS_SPAN', irs))
+# v0.13: the inside's colour now changes with the carrier's frequency, so the picture's pixels that are the inside's
+# colour (its corners round the ring) are the key RME_IRIS_KEY, left out when painted (op1f_paint_block's key)
+IRIS_KEY = 1
+assert IRIS_KEY not in E.IRIS
+iris_keyed = [IRIS_KEY if v == E.rgb565(E.PAL[E.INSIDE]) else v for v in E.IRIS]
+out.append('enum { RME_IRIS_KEY = %d };' % IRIS_KEY)
 out.append('static const unsigned short RME_IRIS[%d] = {\n%s};' % (E.IW * E.IH,
-           ',\n'.join(','.join(str(v) for v in E.IRIS[i:i + E.IW]) for i in range(0, len(E.IRIS), E.IW))))
+           ',\n'.join(','.join(str(v) for v in iris_keyed[i:i + E.IW]) for i in range(0, len(iris_keyed), E.IW))))
 out.append('enum { RME_W = %d, RME_H = %d, RME_X = %d, RME_Y = %d, RME_STAGES = %d,'
            % (E.W, E.H, E.BOX_X, E.BOX_Y, E.STAGES))
 out.append('       RME_IW = %d, RME_IH = %d, RME_ICX = %d, RME_ICY = %d, RME_DISCS = %d, RME_SLITS = %d,'
@@ -203,7 +319,7 @@ out.append('       RME_BLOOD = %d };' % E.BLOOD)
 # The blink. Its rate in tenths of a blink a second: the carrier's own up to 4 Hz; above, v0.9 (Krikor: too much
 # blinking is ugly; wide open at the top): slower again by quarter octaves, 4 a second at 4 Hz to none from 1 kHz.
 blink = [round(40 * max(0.0, 1 - q / 32) ** 1.5) for q in range(41)]
-out.append('static const unsigned char RME_BLINK10[41] = {%s};   // a quarter octave a step from 4 Hz' % ','.join(map(str, blink)))
+# v0.13: no RME_BLINK10: the carrier's own blinks are gone (the hits blink)
 # how open the eye is over one blink, 0..256, the blink's phase in 64 steps: open 40, shutting 12, opening 12
 shape = [256] * 40 + [round(256 * (12 - i) / 12) for i in range(12)] + [round(256 * (i + 1) / 12) for i in range(12)]
 assert len(shape) == 64

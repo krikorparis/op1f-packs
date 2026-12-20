@@ -25,7 +25,8 @@ static void run2(RmState* s, const RmValues* v, const float* inL, const float* i
             r[k] = q31(k < m ? inR[at + k] : 0.0);
             if (ext) { e[2 * k] = q31(k < m ? ext[2 * (at + k)] : 0.0); e[2 * k + 1] = q31(k < m ? ext[2 * (at + k) + 1] : 0.0); }
         }
-        rm_block(s, l, r, 64, v, ext ? e : 0);
+        RmValues w = *v; if (ext) w.source = RM_SRC_IN_CARRIER;   // v0.13: the live input as the carrier (v0.12's EXT)
+        rm_block(s, l, r, 64, &w, ext ? e : 0);
         for (int k = 0; k < m; ++k) {
             outL[at + k] = (float)(l[k] / 2147483648.0);
             if (outR) outR[at + k] = (float)(r[k] / 2147483648.0);
@@ -206,7 +207,7 @@ int main(int argc, char** argv) {
         double amps[2] = { 0.25, 0.01 };
         for (int a_ = 0; a_ < 2; ++a_) {
             double l0 = 0;
-            for (int d = 0; d <= 100; d += 25) {
+            for (int d = 0; d <= 100; d += (d < 75 ? 25 : 5)) {
                 RmValues v = defaults(); v.mix = 0; v.drive = d;
                 RmState s; memset(&s, 0, sizeof s);
                 for (int i = 0; i < N / 2; i++) x[i] = (float)(amps[a_] * sin(2 * PI * 220 * i / FS));

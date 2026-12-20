@@ -1,3 +1,33 @@
+# v0.15 (2026-12-20): RANGE NOTE
+
+- `bitexact_v13.cpp`: RANGE 0..3 with random notes and ratios (`new_note_inc` in tu_new.cpp), 11 value words;
+  `-DV14_ONLY` keeps v0.14's ranges. `run_sim_v15old.sh` / `run_host_v15old.sh` (OLD=<v0.14c source>): v0.15 against
+  v0.14c's C at every v0.14 setting. `bench13`: two NOTE cases. Results: ../README.md, "v0.15".
+
+# v0.14 (2026-12-20): the square carrier, SYNC and the grid taken out; frame_bench/
+
+`bitexact13.cpp`, `bitexact_v13.cpp`, `bench13.cpp/.sh` follow v0.14's values (RmClock without SYNC's words, RANGE
+0..2, PHASE 0..1, carrier wave 0..1). The proofs' results are in ../README.md, "v0.14". `frame_bench/`: the frame
+function in the simulator with the base's painting modelled in C (`run.sh DIR [SHIFT]` on any version's
+ringmod.cpp): our cycles, the helpers' cycles, calls and pixels by kind, op1f_more_get / heard a frame.
+
+# v0.13 (2026-12-20): the new loops, and the proofs
+
+- **`gen_rm.py` adds:**
+  - the carrier pass's mode 3: the unit's signal as the carrier, mode 2's loop on two planar arrays, the right read
+    through I1;
+  - `rm_take_bfin`: the live input in the signal's place, or added with `R = R + R (S)`, 32-bit saturation.
+  - The carrier pass now takes its pair table from the caller (`car2`: `RM_CARRIER2`, `RM_CTRI2` or `RM_CSQR2`).
+- **`run_sim13.sh [BLOCKS CASES FUZZ]`:** v0.13 with the assembly against v0.12's C (`ref_v012/`), at v0.12's
+  settings, every sample and the state up to the carrier arrays. `400 48 10000`: 2,431,108 samples, 633,600 state
+  words, 10,000 fuzz runs, 0 differ. `run_host13.sh 600 48 100000` (C against C): 3,647,046 samples, 0 differ.
+- **`run_sim_v13.sh [BLOCKS CASES]`:** the new features, v0.13 with the assembly against v0.13's C built for the
+  Blackfin (`tu_c13.cpp`). It covers every SOURCE, wave, RANGE, PHASE RST, SYNC division and group, the tape starting
+  and stopping, DRIVE, OFFSET, MIX and frames 1..64. `400 64`: 3,237,058 samples, 4,428,800 state words, 0 differ.
+  The assembly's own counts (rails, rail_n, hot) are left out: only the cost depends on them.
+- **`bench13.sh`:** 18 cases. The worst is INPUT AS CARRIER at DRIVE 100, loud: 20,574 at most. SIGNAL AS CARRIER at
+  DRIVE 100: 19,454.
+
 # The sound by hand in Blackfin assembly (The Ring v0.12, 2026-12-17)
 
 Krikor: "optimize the code for Blackfin and be sure to have the lower cost on the machine CPU", with v0.11's sound

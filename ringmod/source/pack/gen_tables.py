@@ -61,6 +61,18 @@ w("// tanh(1.4 x triangle) in Q15 over one carrier cycle, i = phase >> 23, 513 p
 w("static const short RM_CARRIER[513] = {" + ",".join(map(str, c)) + "};")
 w("// v0.12: RM_CARRIER as pairs, i = 0..511: (RM_CARRIER[i+1] - RM_CARRIER[i]) << 16 | (RM_CARRIER[i] & 0xffff) (the Blackfin pass)")
 w("static const int RM_CARRIER2[512] = {" + ",".join(str(((c[i+1] - c[i]) << 16) | (c[i] & 0xffff)) for i in range(512)) + "};")
+# v0.13 (Krikor 2026-12-20): the carrier's other wave from the circuit, as pair tables like RM_CARRIER2 (the
+# carrier pass reads whichever the wave picks: no cost). Levels against the sine (tanh(1.4 x triangle): peak 0.885,
+# RMS 0.606):
+#   triangle  the integrator's triangle as U10A buffers it, before the pair: at full scale less the audio leak (so that
+#             RM_AUDIO_LEAK - carrier stays a 16-bit word for the channel pass), RMS 0.577: 0.43 dB under the sine (the
+#             same RMS would need a peak of 1.05, past full scale)
+# (v0.13's first build had the Schmitt trigger's square too: taken out after Krikor's test)
+def tri(x): return 1 - 4*abs(x - 0.5)
+TRI_PEAK = 32767 - round(0.001*32768)
+ct = [round(TRI_PEAK * tri(i/512)) for i in range(513)]
+w("// v0.13: the carrier's triangle (U10A, before the pair) as pairs: %d x triangle, -1 at phase 0" % TRI_PEAK)
+w("static const int RM_CTRI2[512] = {" + ",".join(str(((ct[i+1] - ct[i]) << 16) | (ct[i] & 0xffff)) for i in range(512)) + "};")
 fs = 44100
 def hp(fc): return round(math.exp(-2*math.pi*fc/fs) * 32768)
 consts = {
@@ -73,6 +85,8 @@ consts = {
  "RM_INC_HI": (round(30/fs*2**32), "30 Hz as a phase step (2^32 a cycle)"),
  "RM_INC_LO": (round(0.6/fs*2**32), "0.6 Hz as a phase step"),
  "RM_INC_LFO": (round(0.1/fs*2**32), "0.1 Hz as a phase step"),
+ "RM_INC_SLOW": (round(0.05/fs*2**32), "v0.13: RANGE SLOW's bottom, 0.05 Hz, as a phase step"),
+ "RM_OCT_SLOW": (round(math.log2(6/0.05)/1000*65536), "v0.13: FREQUENCY 0..1000 -> octaves Q16 in SLOW (0.05 to 6 Hz)"),
  "RM_OCT_FREQ": (round(math.log2(4000/30)/1000*65536), "FREQUENCY 0..1000 -> octaves Q16 (7.06 octaves both ranges)"),
  "RM_OCT_RATE": (round(math.log2(250)/1000*65536), "RATE 0..1000 -> octaves Q16 (0.1 to 25 Hz)"),
  "RM_OCT_AMOUNT": (round(1.5/100*65536), "AMOUNT 0..100 -> octaves Q16 at full LFO (+/-1.5, 3 octaves peak to peak)"),
@@ -85,6 +99,12 @@ consts = {
 }
 for k,(v,c) in consts.items():
     w("// %s\nstatic const int %s = %d;" % (c, k, v))
+# v0.15 (Krikor 2026-12-20): RANGE NOTE, the carrier on the lowest synth note held, times a ratio. The top octave's
+# phase steps (C9..B9, MIDI 120..131, A4 = 440 Hz, 44,100 a second); a lower note is a right shift of these.
+import math as _m
+_top = [round(440 * 2 ** ((n - 69) / 12) / 44100 * 2 ** 32) for n in range(120, 132)]
+w("// v0.15: RANGE NOTE: the top octave's phase steps, C9..B9 (A4 = 440 Hz); note n = RM_NOTE_TOP[(n - 120) mod 12] >> octaves")
+w("static const unsigned RM_NOTE_TOP[12] = {" + ",".join(map(str, _top)) + "};")
 w("\n#endif")
 open("ringmod_tables.h","w").write("\n".join(out)+"\n")
 print({k:v for k,(v,c) in consts.items()})

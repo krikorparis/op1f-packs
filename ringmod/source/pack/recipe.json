@@ -1,7 +1,7 @@
 {
-  "about": "ringmod (the effect is listed as 'the ring'): an emulation of the Moog MF-102 ring modulator (PCB 11-330D) as an effect in the unit's own lists (a sound's shift + T3, and the master's on the mixer). Stereo. The four knobs are LFO RATE (blue), AMOUNT (ochre), FREQUENCY (grey; on its page turned by the pack, fine when slow, coarse when fast) and MIX (red); on its page, shift + the knobs set the LFO's wave (sine/square), the OFFSET of the right carrier (0-90 degrees), the RANGE (LO/HI) and DRIVE, and a click of the grey knob takes the carrier from the oscillator or from the unit's mic or line in (OS 1.7.3). v0.12 BETA by Krikor: the sound's passes by hand in Blackfin assembly, v0.11's sound to the bit at about half the CPU; v0.11: a click of the blue knob locks the LFO to the unit's tempo (its turns then step 1 bar .. 1/64), a click of the ochre knob while locked steps normal / dotted / triplet, shift + a click of the blue knob sets PHASE RST (FREE, or NOTES: the cycle starts again at each note begun; the notes heard ask). All kept with the sound as more values (base 65). DRIVE's gain is taken back before a fixed soft clipper at the output, so that a typical signal gets at most 6 dB louder. It stands on the unit's punch: a sound saved with it keeps punch's name and knobs, switched off, and plays dry on a unit without the pack. It changes no place of the firmware; it reads the input block of OS 1.7.3.",
+  "about": "ringmod (the effect is listed as 'the ring'): an emulation of the Moog MF-102 ring modulator (PCB 11-330D) as an effect in the unit's own lists (a sound's shift + T3, and the master's on the mixer). Stereo. The four knobs are LFO RATE (blue), AMOUNT (ochre), FREQUENCY (grey; on its page turned by the pack) and MIX (red). On its page: shift + blue turns the LFO's wave (sine, triangle, square), shift + ochre OFFSET, shift + grey the carrier's wave (clockwise triangle, back sine, from the circuit), shift + red DRIVE; blue click locks the LFO to the tempo, shift + blue click PHASE RST (free or MIDI note); ochre click the LFO's group while locked; grey click RANGE (+LO 0.05-6 Hz, LO, HI); shift + red click SOURCE (normal, input as carrier, input x wave, input + signal x wave, signal as carrier; the unit's mic or line in, OS 1.7.3). v0.14b BETA by Krikor; the sound's passes by hand in Blackfin assembly (v0.12). All kept with the sound as more values (base 65; 10 and 11 not used since v0.14). DRIVE's gain is taken back before a fixed soft clipper at the output. It stands on the unit's punch: a sound saved with it keeps punch's name and knobs, switched off, and plays dry on a unit without the pack. It changes no place of the firmware; it reads the input block of OS 1.7.3.",
   "name": "ringmod",
-  "version": 12,
+  "version": 15,
   "interface": 1,
   "build": "build_ringmod",
   "sources": [
@@ -62,7 +62,7 @@
           {
             "name": "wave",
             "low": 0,
-            "high": 1,
+            "high": 2,
             "start": 0
           },
           {
@@ -74,7 +74,7 @@
           {
             "name": "range",
             "low": 0,
-            "high": 1,
+            "high": 3,
             "start": 1
           },
           {
@@ -86,7 +86,7 @@
           {
             "name": "source",
             "low": 0,
-            "high": 1,
+            "high": 4,
             "start": 0
           },
           {
@@ -109,6 +109,24 @@
           },
           {
             "name": "phase",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "carrier wave",
+            "low": 0,
+            "high": 1,
+            "start": 1
+          },
+          {
+            "name": "ratio",
+            "low": 0,
+            "high": 10,
+            "start": 3
+          },
+          {
+            "name": "unused 11",
             "low": 0,
             "high": 1,
             "start": 0

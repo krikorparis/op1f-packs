@@ -1068,6 +1068,8 @@ _rm_car_bfin:
 	IF CC JUMP .Lcm0;
 	CC = R3 == 1;
 	IF CC JUMP .Lcm1;
+	CC = R3 == 3;
+	IF CC JUMP .Lcm3;
 	P3 = [P4 + 36];
 	P5 = 1024;
 	P3 = P3 + P5;
@@ -1108,6 +1110,51 @@ _rm_car_bfin:
 	R3 += 33;
 	[P1++] = R2;
 .Lcxe:
+	[P4++] = R3;
+	JUMP .Lcdone;
+.Lcm3:
+	P3 = [P4 + 36];
+	P5 = 1024;
+	P3 = P3 + P5;
+	P0 = [P4 + 48];
+	R0 = [P4 + 52];
+	I1 = R0;
+	P1 = [P4 + 0];
+	P4 = [P4 + 4];
+	R7 = 22938 (X);
+	R6 = 6 (X);
+	LSETUP (.Lc3b, .Lc3e) LC0 = P2;
+.Lc3b:
+	R0 = [P0++];
+	R1 = [I1++];
+	R2 = PACK (R1.H, R0.H);
+	R1 = R2.H * R7.L, R0 = R2.L * R7.L (IS);
+	R0 = R0 >>> 16;
+	R1 = R1 >>> 16;
+	R2 = R0 >>> 6;
+	R3 = R1 >>> 6;
+	P2 = R2;
+	P5 = R3;
+	R0 = EXTRACT (R0, R6.L) (Z);
+	R1 = EXTRACT (R1, R6.L) (Z);
+	P2 = P3 + (P2 << 2);
+	P5 = P3 + (P5 << 2);
+	R2 = [P2];
+	R3 = [P5];
+	R4 = R2.H * R0.L (IS);
+	R5 = R3.H * R1.L (IS);
+	R4 = R4 >>> 6;
+	R5 = R5 >>> 6;
+	R2 = R2.L (X);
+	R3 = R3.L (X);
+	R2 = R2 + R4;
+	R3 = R3 + R5;
+	R2 = -R2;
+	R3 = -R3;
+	R2 += 33;
+	R3 += 33;
+	[P1++] = R2;
+.Lc3e:
 	[P4++] = R3;
 	JUMP .Lcdone;
 .Lcm0:
@@ -1173,6 +1220,47 @@ _rm_car_bfin:
 	(R7:4, P5:3) = [SP++];
 	RTS;
 	.size _rm_car_bfin, .-_rm_car_bfin
+	.popsection
+
+/* rm_take_bfin (v0.13): written by gen_rm.py. rm_take_input bit for bit. R0: RmTakeArgs*. */
+	.pushsection .text
+	.align 4
+	.global _rm_take_bfin
+	.type _rm_take_bfin, STT_FUNC
+_rm_take_bfin:
+	[--SP] = (R7:4, P5:3);
+	P4 = R0;
+	P1 = [P4 + 0];
+	P2 = [P4 + 4];
+	P0 = [P4 + 8];
+	P5 = [P4 + 12];
+	R3 = [P4 + 16];
+	CC = R3 == 0;
+	IF CC JUMP .Ltk0;
+	LSETUP (.Ltab, .Ltae) LC0 = P5;
+.Ltab:
+	R0 = [P0++];
+	R1 = [P0++];
+	R2 = [P1];
+	R3 = [P2];
+	R0 = R0 + R2 (S);
+	R1 = R1 + R3 (S);
+	[P1++] = R0;
+.Ltae:
+	[P2++] = R1;
+	JUMP .Ltkd;
+.Ltk0:
+	LSETUP (.Ltcb, .Ltce) LC0 = P5;
+.Ltcb:
+	R0 = [P0++];
+	R1 = [P0++];
+	[P1++] = R0;
+.Ltce:
+	[P2++] = R1;
+.Ltkd:
+	(R7:4, P5:3) = [SP++];
+	RTS;
+	.size _rm_take_bfin, .-_rm_take_bfin
 	.popsection
 
 /* rm_udiv_bfin (v0.12): written by gen_rm.py. rm_udiv of ringmod_dsp.h bit for bit: R0 n, R1 d, R2 sh; R0 the quotient. */

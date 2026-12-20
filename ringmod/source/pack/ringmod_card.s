@@ -31,7 +31,7 @@ op1f_card_ringmod_more:
 .global op1f_card_ringmod
 .type op1f_card_ringmod, STT_OBJECT
 op1f_card_ringmod:
-    .long 0x44524143, 64, 10, 12
+    .long 0x44524143, 64, 10, 15
     .ascii "ringmod"
     .fill 9, 1, 0
     .long ringmod_frame
@@ -87,7 +87,7 @@ op1f_card_ringmod_ask_0:
     .long 100
     .long 0
     .long 1
-    .long 9
+    .long 12
     .long op1f_card_ringmod_ask_0_more
 .size op1f_card_ringmod_ask_0, .-op1f_card_ringmod_ask_0
 .global op1f_card_ringmod_ask_0_more
@@ -96,7 +96,7 @@ op1f_card_ringmod_ask_0_more:
     .ascii "wave"
     .fill 12, 1, 0
     .long 0
-    .long 1
+    .long 2
     .long 0
     .ascii "offset"
     .fill 10, 1, 0
@@ -106,7 +106,7 @@ op1f_card_ringmod_ask_0_more:
     .ascii "range"
     .fill 11, 1, 0
     .long 0
-    .long 1
+    .long 3
     .long 1
     .ascii "drive"
     .fill 11, 1, 0
@@ -116,7 +116,7 @@ op1f_card_ringmod_ask_0_more:
     .ascii "source"
     .fill 10, 1, 0
     .long 0
-    .long 1
+    .long 4
     .long 0
     .ascii "lock"
     .fill 12, 1, 0
@@ -135,6 +135,21 @@ op1f_card_ringmod_ask_0_more:
     .long 0
     .ascii "phase"
     .fill 11, 1, 0
+    .long 0
+    .long 1
+    .long 0
+    .ascii "carrier wave"
+    .fill 4, 1, 0
+    .long 0
+    .long 1
+    .long 1
+    .ascii "ratio"
+    .fill 11, 1, 0
+    .long 0
+    .long 10
+    .long 3
+    .ascii "unused 11"
+    .fill 7, 1, 0
     .long 0
     .long 1
     .long 0

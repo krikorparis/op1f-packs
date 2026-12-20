@@ -1,6 +1,22 @@
 # ringmod: source
 
-The source of `ringmod.pack` (the effect `the ring`), v0.12 beta (card version 12), by krikorparis.
+The source of `ringmod.pack` (the effect `the ring`), v0.15b beta (card version 15), by krikorparis.
+
+v0.15b: the SOURCE under the eye drawn as icons, the carrier first (mic -> keys, wave -> mic, wave -> mic + keys,
+keys -> mic; nothing in NORMAL). Page only: the sound code compiles to v0.15's assembly.
+
+v0.15: RANGE NOTE (the carrier follows the lowest synth note held, times a ratio /4 .. x8); MIX drawn as a horizontal
+bar. Outside NOTE the sound is v0.14c's to the bit (`run_sim_v15old.sh`). v0.14c: the LFO's corner the same with or
+without shift, a quaver and phase sign for PHASE RST MIDI NOTE.
+
+v0.14b: the carrier triangle (new sounds) or sine on shift + grey turns, RANGE +LO / LO / HI on the grey click, PHASE RST
+FREE / MIDI NOTE on shift + blue click, the LFO's wave on shift + blue turns; the square carrier, RANGE SYNC and the
+tempo grid are gone. With the sine carrier and v0.12's settings the sound is still v0.12's to the bit (`run_sim13.sh`).
+
+v0.13: five sources (shift + red click), carrier and LFO waves from the circuit, RANGE +LO / LO / HI / SYNC, PHASE RST
+with 8 settings, the eye following the audio. The new per-sample loops are Blackfin assembly too (`gen_rm.py`). At
+v0.12's settings the sound is v0.12's to the bit, and the new features' assembly is its C's to the bit (both proved in
+the GNU Blackfin simulator: `pack/bfin_opt/`, `run_sim13.sh` and `run_sim_v13.sh`).
 
 v0.12: the sound's passes run as hand-written Blackfin assembly (`ringmod_chan_bfin.h`, written by `gen_rm.py`), at
 about half v0.11's cycles, with v0.11's sound to the bit (proved in the GNU Blackfin simulator: `pack/bfin_opt/`).
@@ -12,7 +28,7 @@ An emulation of the Moog MF-102 ring modulator (moogerfooger, PCB 11-330D) for t
 | Folder | What |
 |---|---|
 | `pack/` | the pack: `ringmod.cpp` (card, controls, page, tempo-lock controls), `ringmod_dsp.h` (the sound, fixed point, and the tempo lock), `ringmod_tables.h` (made by `gen_tables.py`), `ringmod_page.h` (made by `gen_page.py`, with `gen_eye.py` and `gen_bolt.py`, from Roboto), `ringmod_card.s` (made from `recipe.json` by open-field's `tools/pack_build.py card`), `glue_test.cpp` (the card and page on a computer), `test_dsp.cpp` (the sound, against `v02_ref.cpp` / `test_ref_v02.h`), `test_clock.cpp` (the tempo lock), `cal_drive.cpp` (measures DRIVE's take-back table), `README.md` (the pack in detail); v0.12: `ringmod_chan_bfin.h` (the channel pass, the carrier pass and the lock's division in Blackfin assembly, a top-level asm included by `ringmod_dsp.h` when `ringmod.cpp` defines `RM_ASM`; the C beside it stays the reference and runs on a computer), made by `gen_rm.py` from `ringmod_tables.h` |
-| `pack/bfin_opt/` | v0.12: the assembly's proof against v0.11's sound (`ref_v011/`) in the GNU Blackfin simulator (`run_sim.sh`), the same on a computer (`run_host.sh`), cycle benchmarks (`bench.sh`, `chan_udiv.sh`), and the script that builds open-xy's compiler and the simulator on Linux; its `README.md` has the results |
+| `pack/bfin_opt/` | v0.13: `run_sim13.sh` / `run_host13.sh` (v0.13 at v0.12's settings against v0.12's sound, `ref_v012/`), `run_sim_v13.sh` (the new features, assembly against C), `bench13.sh`; v0.12: the assembly's proof against v0.11's sound (`ref_v011/`) in the GNU Blackfin simulator (`run_sim.sh`), the same on a computer (`run_host.sh`), cycle benchmarks (`bench.sh`, `chan_udiv.sh`), and the script that builds open-xy's compiler and the simulator on Linux; its `README.md` has the results |
 | `ref/` | the floating-point reference model of the circuit (`mf102.c`, `mf102.h`), its measurements (`test.c`) and a WAV renderer (`render.c`) |
 | `pictures/` | the page as the computer renders it |
 
