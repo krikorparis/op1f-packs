@@ -4,8 +4,10 @@
       "version": 15,
       "date": "2026-12-20",
       "items": [
-        "v0.15b: under the eye, SOURCE is drawn as icons, carrier first: mic -> keys, wave -> mic, wave -> mic + keys, keys -> mic; nothing in NORMAL. The sound is unchanged.",
-        "RANGE NOTE (grey press: +LO, LO, HI, NOTE): the carrier follows the synth's notes; in a chord the lowest wins, released it goes to the next lowest, with none held it keeps the last.",
+        "v0.15b: under the eye, SOURCE is drawn as icons, carrier first: mic -> keys, wave -> mic, wave -> mic + keys, keys -> mic.",
+        "Nothing is drawn in NORMAL; the sound is unchanged.",
+        "RANGE NOTE (grey press: +LO, LO, HI, NOTE): the carrier follows the synth's notes.",
+        "In a chord the lowest note wins; released, it goes to the next lowest; with none held it keeps the last.",
         "In NOTE, grey turns step the ratio: /4 /3 /2 x1 (start) x2 .. x8. FREQ shows the note and ratio, e.g. A4 x3.",
         "AMOUNT's LFO still sweeps the carrier in NOTE; AMOUNT 0 is in tune. Drum notes are ignored.",
         "MIX is now a horizontal bar and the bottom row sits lower, lined up with the top row.",
