@@ -163,6 +163,72 @@ int main(int argc, char** argv) {
       key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP); for (int i = 0; i < 6; ++i) { run_frame(); bad += diff_ref("main, LAYER MIX"); }
       save("held_main_mix.bin", (fno - 1) & 1u);
       key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP); for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("main, OUTPUT again"); } }
+    {   // v0.21: KEYS: the strip held as it changes (on, split, xfade, offset, the zones' numbers), the KEYS page, shift on it
+        for (int i = (int)M_KEYS; i < (int)MORES; ++i) mores[0][i] = IL_MORE_START[i];
+        for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("keys: off, the hint"); }
+        save("held_keys_hint.bin", (fno - 1) & 1u);
+        key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP);
+        for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("KEYS page, off"); }
+        key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP); for (int i = 0; i < 4; ++i) { skin_sounding[0]++; run_frame(); bad += diff_ref("KEYS on"); }
+        save("held_keys_page.bin", (fno - 1) & 1u);
+        for (int k = 0; k < 6; ++k) { turn(0, 1024); run_frame(); bad += diff_ref("KEYS split"); turn(1, -1024); run_frame(); bad += diff_ref("KEYS xfade"); }
+        shift_now = 1; turn(1, 5 * 1024, 1); for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("KEYS offset"); }
+        save("held_keys_shift.bin", (fno - 1) & 1u); shift_now = 0;
+        for (int i = 0; i < 3; ++i) { key(CLICK_GREY, OP1F_DOWN); key(CLICK_GREY, OP1F_UP); run_frame(); bad += diff_ref("KEYS mod"); run_frame(); bad += diff_ref("KEYS mod 2"); }
+        turn(1, -20 * 1024); for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("KEYS xfade 0"); }
+        key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1);
+        for (int i = 0; i < 6; ++i) { skin_sounding[0]++; run_frame(); bad += diff_ref("main, keys on"); }
+        save("held_keys_main.bin", (fno - 1) & 1u);
+        { const unsigned keep = lay_frames[1]; lay_frames[1] = 0; for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("keys on, layer 2 gone"); }
+          lay_frames[1] = keep; for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("keys on, layer 2 back"); } }
+        {   // v0.22: the keys being played, lit white (a chord, one let go, a black key, keys off)
+            loop_view = VIEW_KEYS; lit_note[0][0] = 61; lit_note[0][1] = 65; lit_note[0][2] = 68;
+            for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("lit: a chord"); }
+            save("held_keys_lit.bin", (fno - 1) & 1u);
+            lit_note[0][1] = 0; lit_note[0][3] = 75; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("lit: one let go, d#5 down"); }
+            loop_view = VIEW_NONE; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("lit: main view"); }
+            save("held_keys_lit_main.bin", (fno - 1) & 1u);
+            mores[0][M_KEYS] = 0; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("lit: keys off"); }
+            save("held_keys_lit_off.bin", (fno - 1) & 1u);
+            for (int k = 0; k < 8; ++k) { lit_note[0][k] = 0; } mores[0][M_KEYS] = 1; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("lit: none"); }
+        }
+        {   // v0.23: VEL/KEYS: the pages, their bar, the heading, lit velocities, layer 2 gone on det / mod
+            loop_view = VIEW_KEYS; kpage = KP_KEYS; mores[0][M_KEYS] = 1;
+            for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel: keymap with the heading"); }
+            const char* NM[3] = {"vel mix", "vel det", "vel mod"};
+            for (int pg = 1; pg <= 3; ++pg) {
+                key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1); key(CLICK_BLUE, OP1F_UP, 1);
+                for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref(NM[pg - 1]); }
+                char fn[40]; snprintf(fn, sizeof fn, "held_vel%d_off.bin", pg); save(fn, (fno - 1) & 1u);
+                key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP);
+                for (int i = 0; i < 3; ++i) { skin_sounding[0]++; run_frame(); bad += diff_ref("vel page on"); }
+                for (int k = 0; k < 5; ++k) { turn(0, 1024); run_frame(); bad += diff_ref("vel split"); turn(1, -2 * 1024); run_frame(); bad += diff_ref("vel xfade"); }
+                turn(2, pg == 1 ? 1024 : -25 * 1024); for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel grey"); }
+                lit_vel[0][0] = 31; lit_vel[0][1] = 101; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel lit"); }
+                snprintf(fn, sizeof fn, "held_vel%d_on.bin", pg); save(fn, (fno - 1) & 1u);
+                turn(3, 1024); for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel return 10ms"); }   // v0.24: a time
+                turn(3, 10 * 1024); for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel return fast"); }
+                snprintf(fn, sizeof fn, "held_vel%d_ret.bin", pg); save(fn, (fno - 1) & 1u);
+                turn(3, 3 * 1024); for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel return fast 2"); }
+                turn(3, 200 * 1024); for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel return 9.5s"); }
+                snprintf(fn, sizeof fn, "held_vel%d_ret127.bin", pg); save(fn, (fno - 1) & 1u);
+                turn(3, -200 * 1024); for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel return off"); }
+                lit_vel[0][1] = 0; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel one let go"); }
+                lit_vel[0][0] = 0;
+                { const unsigned keep = lay_frames[1]; lay_frames[1] = 0; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel, layer 2 gone"); }
+                  snprintf(fn, sizeof fn, "held_vel%d_empty2.bin", pg); save(fn, (fno - 1) & 1u);
+                  lay_frames[1] = keep; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel, layer 2 back"); } }
+            }
+            key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1); key(CLICK_BLUE, OP1F_UP, 1);
+            for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel: keymap again"); }
+            save("held_vel0_keys.bin", (fno - 1) & 1u);
+            loop_view = VIEW_NONE; for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel: main view, heading gone"); }
+            save("held_vel_main.bin", (fno - 1) & 1u);
+            for (int i = (int)M_VEL; i < (int)MORES; ++i) mores[0][i] = IL_MORE_START[i];
+            for (int i = 0; i < 3; ++i) { run_frame(); bad += diff_ref("vel: all off"); }
+        }
+        mores[0][M_KEYS] = 0; for (int i = 0; i < 4; ++i) { run_frame(); bad += diff_ref("keys off again"); }
+    }
     // the first whole frame's cost
     Stat w = run_frame(1); bad += diff_ref("whole");
     printf("a frame drawn whole: %llu pixels, %u calls (v0.13 painted 50-67k pixels, 500-1,040 calls every frame)\n", w.px, w.calls);

@@ -1482,6 +1482,8 @@ _il_line_x:
 .Llinex_go:
 	P2 = R0;
 	R7 = [P4 + 24];
+	R0 = [P5 + 260]; R1 = [P5 + 264]; R0 = R0 | R1; CC = R0 == 0;
+	IF !CC JUMP .Llinexp;
 	LSETUP (.Llbx, .Llex) LC0 = P2;
 .Llbx:
 	R0 = [P4 + 16];
@@ -1520,6 +1522,7 @@ _il_line_x:
 	R2 = [P5 + 140];
 	JUMP .Lstx0;
 .Lppx0:
+.Lppgx0:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -1662,6 +1665,7 @@ _il_line_x:
 	R2 = [P5 + 144];
 	JUMP .Lstx1;
 .Lppx1:
+.Lppgx1:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -1789,6 +1793,414 @@ _il_line_x:
 	P3 += 24;
 .Llex:
 	[P4 + 40] = R0;
+	JUMP .Llinex_out;
+.Llinexp:
+	LSETUP (.Llbxp, .Llexp) LC0 = P2;
+.Llbxp:
+	R0 = [P4 + 16];
+	R1 = [P5 + 36];
+	CC = R0 == 0;
+	IF CC JUMP .Lzx0p;
+	R2 = [P4 + 0];
+	CC = R2 < R1 (IU);
+	IF !CC JUMP .Loffx0p;
+	P2 = R2;
+	P2 = P0 + P2;
+	R4 = [P4 + 8];
+	R5 = [P5 + 28];
+	R6 = B[P2] (Z);
+	R0 = [P5 + 168];
+	R1 = R2 - R0;
+	R0 = [P5 + 176];
+	CC = R1 < R0 (IU);
+	IF CC JUMP .Lxfx0p;
+.Lxfbx0p:
+	R4 = R4 + R5;
+	R0 = R4 >> 16;
+	R4 = R4.L (Z);
+	[P4 + 8] = R4;
+	BITTGL (R6, 7);
+	R6 = R6.B (X);
+	R6 <<= 7;
+	R1 = [P5 + 92];
+	CC = R1 == 0;
+	IF CC JUMP .Lfwdx0p;
+	CC = R1 == 1;
+	IF CC JUMP .Lbwdx0p;
+	R1 = [P5 + 132];
+	CC = R1 == 0;
+	IF CC JUMP .Lppx0p;
+	R2 = [P5 + 140];
+	JUMP .Lstx0p;
+.Lppx0p:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0p;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0p;
+.Lppgx0p:
+	R1 = [P4 + 144];
+	R4 = [P5 + 116];
+	R5 = [P5 + 124];
+	CC = R1 < 0;
+	IF CC JUMP .Lppnx0p;
+	R2 = R2 + R0;
+.Lppcpx0p:
+	CC = R5 < R2;
+	IF !CC JUMP .Lppdpx0p;
+	R1 = R5 + R5;
+	R2 = R1 - R2;
+	JUMP .Lppcnx0p;
+.Lppnx0p:
+	R2 = R2 - R0;
+.Lppcnx0p:
+	CC = R2 < R4;
+	IF !CC JUMP .Lppdnx0p;
+	R1 = R4 + R4;
+	R2 = R1 - R2;
+	JUMP .Lppcpx0p;
+.Lppdpx0p:
+	R1 = 1;
+	[P4 + 144] = R1;
+	JUMP .Lstx0p;
+.Lppdnx0p:
+	R1 = -1;
+	[P4 + 144] = R1;
+	JUMP .Lstx0p;
+.Lbwdx0p:
+	R2 = R2 - R0;
+	R1 = [P5 + 52];
+	CC = R1 == 0;
+	IF CC JUMP .Lbnlx0p;
+	R5 = [P5 + 100];
+	R1 = [P5 + 60];
+.Lbwx0p:
+	CC = R2 < R5;
+	IF !CC JUMP .Lstx0p;
+	R2 = R2 + R1;
+	JUMP .Lbwx0p;
+.Lbnlx0p:
+	R5 = [P5 + 108];
+	CC = R2 < R5;
+	IF !CC JUMP .Lstx0p;
+	R1 = 0;
+	[P4 + 16] = R1;
+	R2 = R5;
+	JUMP .Lstx0p;
+.Lfwdx0p:
+	R2 = R2 + R0;
+	R5 = [P5 + 20];
+	R1 = [P5 + 52];
+	CC = R1 == 0;
+	IF CC JUMP .Lfnlx0p;
+	R1 = [P5 + 60];
+.Lfwx0p:
+	CC = R2 < R5 (IU);
+	IF CC JUMP .Lstx0p;
+	R2 = R2 - R1;
+	JUMP .Lfwx0p;
+.Lfnlx0p:
+	CC = R2 < R5 (IU);
+	IF CC JUMP .Lstx0p;
+	R1 = 0;
+	[P4 + 16] = R1;
+	JUMP .Lstx0p;
+.Lxfx0p:
+	R0 = [P5 + 192];
+	CC = R0 == 0;
+	IF CC JUMP .Lxffx0p;
+	R0 = [P5 + 176];
+	R0 += -1;
+	R1 = R0 - R1;
+	R0 = [P5 + 184];
+	R1 *= R0;
+	R1 >>= 8;
+	R0 = [P5 + 60];
+	R0 = R2 + R0;
+	JUMP .Lxfjx0p;
+.Lxffx0p:
+	R0 = [P5 + 184];
+	R1 *= R0;
+	R1 >>= 8;
+	R0 = [P5 + 60];
+	R0 = R2 - R0;
+.Lxfjx0p:
+	P2 = R0;
+	P2 = P0 + P2;
+	R0 = B[P2] (Z);
+	R0 = R0 - R6;
+	R0 = R0.L * R1.L (IS);
+	R0 >>>= 15;
+	R6 = R6 + R0;
+	JUMP .Lxfbx0p;
+.Lplx0p:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0p;
+.Lphx0p:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0p;
+.Lzx0p:
+	R6 = 0;
+	JUMP .Ldx0p;
+.Loffx0p:
+	R6 = 0;
+	CC = R1 == 0;
+	IF CC JUMP .Ldx0p;
+	[P4 + 16] = R6;
+	JUMP .Ldx0p;
+.Lstx0p:
+	[P4 + 0] = R2;
+.Ldx0p:
+	R0 = [P4 + 20];
+	R1 = [P5 + 40];
+	CC = R0 == 0;
+	IF CC JUMP .Lzx1p;
+	R2 = [P4 + 4];
+	CC = R2 < R1 (IU);
+	IF !CC JUMP .Loffx1p;
+	P2 = R2;
+	P2 = P1 + P2;
+	R4 = [P4 + 12];
+	R5 = [P5 + 32];
+	R3 = B[P2] (Z);
+	R0 = [P5 + 172];
+	R1 = R2 - R0;
+	R0 = [P5 + 180];
+	CC = R1 < R0 (IU);
+	IF CC JUMP .Lxfx1p;
+.Lxfbx1p:
+	R4 = R4 + R5;
+	R0 = R4 >> 16;
+	R4 = R4.L (Z);
+	[P4 + 12] = R4;
+	BITTGL (R3, 7);
+	R3 = R3.B (X);
+	R3 <<= 7;
+	R1 = [P5 + 96];
+	CC = R1 == 0;
+	IF CC JUMP .Lfwdx1p;
+	CC = R1 == 1;
+	IF CC JUMP .Lbwdx1p;
+	R1 = [P5 + 136];
+	CC = R1 == 0;
+	IF CC JUMP .Lppx1p;
+	R2 = [P5 + 144];
+	JUMP .Lstx1p;
+.Lppx1p:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1p;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1p;
+.Lppgx1p:
+	R1 = [P4 + 148];
+	R4 = [P5 + 120];
+	R5 = [P5 + 128];
+	CC = R1 < 0;
+	IF CC JUMP .Lppnx1p;
+	R2 = R2 + R0;
+.Lppcpx1p:
+	CC = R5 < R2;
+	IF !CC JUMP .Lppdpx1p;
+	R1 = R5 + R5;
+	R2 = R1 - R2;
+	JUMP .Lppcnx1p;
+.Lppnx1p:
+	R2 = R2 - R0;
+.Lppcnx1p:
+	CC = R2 < R4;
+	IF !CC JUMP .Lppdnx1p;
+	R1 = R4 + R4;
+	R2 = R1 - R2;
+	JUMP .Lppcpx1p;
+.Lppdpx1p:
+	R1 = 1;
+	[P4 + 148] = R1;
+	JUMP .Lstx1p;
+.Lppdnx1p:
+	R1 = -1;
+	[P4 + 148] = R1;
+	JUMP .Lstx1p;
+.Lbwdx1p:
+	R2 = R2 - R0;
+	R1 = [P5 + 56];
+	CC = R1 == 0;
+	IF CC JUMP .Lbnlx1p;
+	R5 = [P5 + 104];
+	R1 = [P5 + 64];
+.Lbwx1p:
+	CC = R2 < R5;
+	IF !CC JUMP .Lstx1p;
+	R2 = R2 + R1;
+	JUMP .Lbwx1p;
+.Lbnlx1p:
+	R5 = [P5 + 112];
+	CC = R2 < R5;
+	IF !CC JUMP .Lstx1p;
+	R1 = 0;
+	[P4 + 20] = R1;
+	R2 = R5;
+	JUMP .Lstx1p;
+.Lfwdx1p:
+	R2 = R2 + R0;
+	R5 = [P5 + 24];
+	R1 = [P5 + 56];
+	CC = R1 == 0;
+	IF CC JUMP .Lfnlx1p;
+	R1 = [P5 + 64];
+.Lfwx1p:
+	CC = R2 < R5 (IU);
+	IF CC JUMP .Lstx1p;
+	R2 = R2 - R1;
+	JUMP .Lfwx1p;
+.Lfnlx1p:
+	CC = R2 < R5 (IU);
+	IF CC JUMP .Lstx1p;
+	R1 = 0;
+	[P4 + 20] = R1;
+	JUMP .Lstx1p;
+.Lxfx1p:
+	R0 = [P5 + 196];
+	CC = R0 == 0;
+	IF CC JUMP .Lxffx1p;
+	R0 = [P5 + 180];
+	R0 += -1;
+	R1 = R0 - R1;
+	R0 = [P5 + 188];
+	R1 *= R0;
+	R1 >>= 8;
+	R0 = [P5 + 64];
+	R0 = R2 + R0;
+	JUMP .Lxfjx1p;
+.Lxffx1p:
+	R0 = [P5 + 188];
+	R1 *= R0;
+	R1 >>= 8;
+	R0 = [P5 + 64];
+	R0 = R2 - R0;
+.Lxfjx1p:
+	P2 = R0;
+	P2 = P1 + P2;
+	R0 = B[P2] (Z);
+	R0 = R0 - R3;
+	R0 = R0.L * R1.L (IS);
+	R0 >>>= 15;
+	R3 = R3 + R0;
+	JUMP .Lxfbx1p;
+.Lplx1p:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1p;
+.Lphx1p:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1p;
+.Lzx1p:
+	R3 = 0;
+	JUMP .Ldx1p;
+.Loffx1p:
+	R3 = 0;
+	CC = R1 == 0;
+	IF CC JUMP .Ldx1p;
+	[P4 + 20] = R3;
+	JUMP .Ldx1p;
+.Lstx1p:
+	[P4 + 4] = R2;
+.Ldx1p:
+	R0 = [P5 + 12];
+	R1 = [P5 + 16];
+	R6 = R6.L * R0.L (IS) || R0 = [I0++] || NOP;
+	R3 = R3.L * R1.L (IS) || R1 = [I0++] || NOP;
+	R6 = R6 >>> 15 || R2 = [I0++] || NOP;
+	R3 = R3 >>> 15;
+	A1 = R7.L * R0.H, A0 = R7.L * R0.L (IS) || R0 = [I0++] || NOP;
+	A1 += R6.L * R1.H, A0 += R6.L * R1.L (IS) || R1 = [I0++] || NOP;
+	R5 = (A1 += R3.L * R2.H), R4 = (A0 += R3.L * R2.L) (IS) || R2 = [I0++] || NOP;
+	A1 = R7.L * R0.H, A0 = R7.L * R0.L (IS);
+	A1 += R6.L * R1.H, A0 += R6.L * R1.L (IS);
+	R1 = (A1 += R3.L * R2.H), R0 = (A0 += R3.L * R2.L) (IS);
+	R4 = R4 >>> 15;
+	R5 = R5 >>> 15 || [P3] = R4 || NOP;
+	R0 = R0 >>> 15 || [P3 + 8] = R5 || NOP;
+	R7 = R1 >>> 15 || [P3 + 16] = R0 || NOP;
+	[P4 + 32] = R4;
+	[P4 + 36] = R5;
+	P3 += 24;
+.Llexp:
+	[P4 + 40] = R0;
+.Llinex_out:
 	[P4 + 24] = R7;
 .Llinex_end:
 	L0 = 0;
@@ -1850,6 +2262,10 @@ _il_line_b:
 	R2 = [P5 + 140];
 	JUMP .Lsty0;
 .Lppy0:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzy0;
+.Lppgy0:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -1944,6 +2360,56 @@ _il_line_b:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfby0;
+.Lpzy0:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lply0;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphy0;
+	JUMP .Lppgy0;
+.Lply0:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgy0;
+.Lphy0:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgy0;
 .Lzy0:
 	R6 = 0;
 	JUMP .Ldy0;
@@ -1992,6 +2458,10 @@ _il_line_b:
 	R2 = [P5 + 144];
 	JUMP .Lsty1;
 .Lppy1:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzy1;
+.Lppgy1:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -2086,6 +2556,56 @@ _il_line_b:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfby1;
+.Lpzy1:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lply1;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphy1;
+	JUMP .Lppgy1;
+.Lply1:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgy1;
+.Lphy1:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgy1;
 .Lzy1:
 	R3 = 0;
 	JUMP .Ldy1;
@@ -2944,6 +3464,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_000;
 .Lppx1_000:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_000;
+.Lppgx1_000:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -3038,6 +3562,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_000;
+.Lpzx1_000:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_000;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_000;
+	JUMP .Lppgx1_000;
+.Lplx1_000:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_000;
+.Lphx1_000:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_000;
 .Lzx1_000:
 	R3 = 0;
 	JUMP .Ldx1_000;
@@ -3086,6 +3660,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_000;
 .Lppx0_000:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_000;
+.Lppgx0_000:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -3180,6 +3758,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_000;
+.Lpzx0_000:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_000;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_000;
+	JUMP .Lppgx0_000;
+.Lplx0_000:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_000;
+.Lphx0_000:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_000;
 .Lzx0_000:
 	R6 = 0;
 	JUMP .Ldx0_000;
@@ -3267,6 +3895,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_100;
 .Lppx1_100:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_100;
+.Lppgx1_100:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -3361,6 +3993,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_100;
+.Lpzx1_100:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_100;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_100;
+	JUMP .Lppgx1_100;
+.Lplx1_100:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_100;
+.Lphx1_100:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_100;
 .Lzx1_100:
 	R3 = 0;
 	JUMP .Ldx1_100;
@@ -3424,6 +4106,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_100;
 .Lppx0_100:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_100;
+.Lppgx0_100:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -3518,6 +4204,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_100;
+.Lpzx0_100:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_100;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_100;
+	JUMP .Lppgx0_100;
+.Lplx0_100:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_100;
+.Lphx0_100:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_100;
 .Lzx0_100:
 	R6 = 0;
 	JUMP .Ldx0_100;
@@ -3591,6 +4327,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_200;
 .Lppx1_200:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_200;
+.Lppgx1_200:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -3685,6 +4425,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_200;
+.Lpzx1_200:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_200;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_200;
+	JUMP .Lppgx1_200;
+.Lplx1_200:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_200;
+.Lphx1_200:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_200;
 .Lzx1_200:
 	R3 = 0;
 	JUMP .Ldx1_200;
@@ -3733,6 +4523,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_200;
 .Lppx0_200:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_200;
+.Lppgx0_200:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -3827,6 +4621,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_200;
+.Lpzx0_200:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_200;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_200;
+	JUMP .Lppgx0_200;
+.Lplx0_200:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_200;
+.Lphx0_200:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_200;
 .Lzx0_200:
 	R6 = 0;
 	JUMP .Ldx0_200;
@@ -3925,6 +4769,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_300;
 .Lppx1_300:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_300;
+.Lppgx1_300:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -4019,6 +4867,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_300;
+.Lpzx1_300:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_300;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_300;
+	JUMP .Lppgx1_300;
+.Lplx1_300:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_300;
+.Lphx1_300:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_300;
 .Lzx1_300:
 	R3 = 0;
 	JUMP .Ldx1_300;
@@ -4067,6 +4965,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_300;
 .Lppx0_300:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_300;
+.Lppgx0_300:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -4161,6 +5063,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_300;
+.Lpzx0_300:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_300;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_300;
+	JUMP .Lppgx0_300;
+.Lplx0_300:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_300;
+.Lphx0_300:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_300;
 .Lzx0_300:
 	R6 = 0;
 	JUMP .Ldx0_300;
@@ -5417,6 +6369,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_001;
 .Lppx1_001:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_001;
+.Lppgx1_001:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -5511,6 +6467,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_001;
+.Lpzx1_001:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_001;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_001;
+	JUMP .Lppgx1_001;
+.Lplx1_001:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_001;
+.Lphx1_001:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_001;
 .Lzx1_001:
 	R3 = 0;
 	JUMP .Ldx1_001;
@@ -5559,6 +6565,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_001;
 .Lppx0_001:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_001;
+.Lppgx0_001:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -5653,6 +6663,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_001;
+.Lpzx0_001:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_001;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_001;
+	JUMP .Lppgx0_001;
+.Lplx0_001:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_001;
+.Lphx0_001:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_001;
 .Lzx0_001:
 	R6 = 0;
 	JUMP .Ldx0_001;
@@ -5888,6 +6948,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_101;
 .Lppx1_101:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_101;
+.Lppgx1_101:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -5982,6 +7046,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_101;
+.Lpzx1_101:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_101;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_101;
+	JUMP .Lppgx1_101;
+.Lplx1_101:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_101;
+.Lphx1_101:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_101;
 .Lzx1_101:
 	R3 = 0;
 	JUMP .Ldx1_101;
@@ -6045,6 +7159,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_101;
 .Lppx0_101:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_101;
+.Lppgx0_101:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -6139,6 +7257,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_101;
+.Lpzx0_101:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_101;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_101;
+	JUMP .Lppgx0_101;
+.Lplx0_101:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_101;
+.Lphx0_101:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_101;
 .Lzx0_101:
 	R6 = 0;
 	JUMP .Ldx0_101;
@@ -6360,6 +7528,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_201;
 .Lppx1_201:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_201;
+.Lppgx1_201:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -6454,6 +7626,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_201;
+.Lpzx1_201:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_201;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_201;
+	JUMP .Lppgx1_201;
+.Lplx1_201:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_201;
+.Lphx1_201:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_201;
 .Lzx1_201:
 	R3 = 0;
 	JUMP .Ldx1_201;
@@ -6502,6 +7724,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_201;
 .Lppx0_201:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_201;
+.Lppgx0_201:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -6596,6 +7822,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_201;
+.Lpzx0_201:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_201;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_201;
+	JUMP .Lppgx0_201;
+.Lplx0_201:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_201;
+.Lphx0_201:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_201;
 .Lzx0_201:
 	R6 = 0;
 	JUMP .Ldx0_201;
@@ -6842,6 +8118,10 @@ _il_line_mod:
 	R2 = [P5 + 144];
 	JUMP .Lstx1_301;
 .Lppx1_301:
+	R1 = [P5 + 264];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx1_301;
+.Lppgx1_301:
 	R1 = [P4 + 148];
 	R4 = [P5 + 120];
 	R5 = [P5 + 128];
@@ -6936,6 +8216,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R3 = R3 + R0;
 	JUMP .Lxfbx1_301;
+.Lpzx1_301:
+	R1 = [P5 + 120];
+	R1 = R2 - R1;
+	R4 = [P5 + 272];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx1_301;
+	R1 = [P5 + 128];
+	R1 = R1 - R2;
+	R4 = [P5 + 280];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx1_301;
+	JUMP .Lppgx1_301;
+.Lplx1_301:
+	R4 = R4 - R1;
+	R5 = [P5 + 288];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 120];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_301;
+.Lphx1_301:
+	R4 = R4 - R1;
+	R5 = [P5 + 296];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 128];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P1 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R3 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R3 = R1 << 7;
+	JUMP .Lppgx1_301;
 .Lzx1_301:
 	R3 = 0;
 	JUMP .Ldx1_301;
@@ -6984,6 +8314,10 @@ _il_line_mod:
 	R2 = [P5 + 140];
 	JUMP .Lstx0_301;
 .Lppx0_301:
+	R1 = [P5 + 260];
+	CC = R1 == 0;
+	IF !CC JUMP .Lpzx0_301;
+.Lppgx0_301:
 	R1 = [P4 + 144];
 	R4 = [P5 + 116];
 	R5 = [P5 + 124];
@@ -7078,6 +8412,56 @@ _il_line_mod:
 	R0 >>>= 15;
 	R6 = R6 + R0;
 	JUMP .Lxfbx0_301;
+.Lpzx0_301:
+	R1 = [P5 + 116];
+	R1 = R2 - R1;
+	R4 = [P5 + 268];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lplx0_301;
+	R1 = [P5 + 124];
+	R1 = R1 - R2;
+	R4 = [P5 + 276];
+	CC = R1 < R4 (IU);
+	IF CC JUMP .Lphx0_301;
+	JUMP .Lppgx0_301;
+.Lplx0_301:
+	R4 = R4 - R1;
+	R5 = [P5 + 284];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 116];
+	R5 = R5 - R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_301;
+.Lphx0_301:
+	R4 = R4 - R1;
+	R5 = [P5 + 292];
+	R4 *= R5;
+	R4 >>= 10;
+	R5 = [P5 + 124];
+	R5 = R5 + R1;
+	P2 = R5;
+	P2 = P0 + P2;
+	R5 = B[P2] (Z);
+	BITTGL (R5, 7);
+	R5 = R5.B (X);
+	R1 = R6 >>> 7;
+	R5 = R5 - R1;
+	R5 = R5.L * R4.L (IS);
+	R5 >>>= 15;
+	R1 = R1 + R5;
+	R6 = R1 << 7;
+	JUMP .Lppgx0_301;
 .Lzx0_301:
 	R6 = 0;
 	JUMP .Ldx0_301;

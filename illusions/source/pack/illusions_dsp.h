@@ -58,6 +58,10 @@ static inline il_u32 il_mulhi(il_u32 a, il_u32 b) {
     const il_u32 carry = ((mid1 & 0xffffu) + (mid2 & 0xffffu) + (lo >> 16)) >> 16;
     return ah * bh + (mid1 >> 16) + (mid2 >> 16) + carry;
 }
+// v0.24: x x 2^n for a signed x (x << n on a negative x is undefined in C++ before C++20; -fsanitize=shift flagged 22
+// places). Written as a multiply, the Blackfin compiler makes the same code as the shift did (the whole render and import
+// to the instruction); the values never leave 32 bits (-fsanitize=signed-integer-overflow over every test).
+static inline int il_shl(int x, int n) { return x * (1 << n); }
 // a / b, restoring, written out (no library division on the unit). The frame thread's; render only when a loop's
 // crossfade changes length (v0.10), once.
 static inline il_u32 il_udiv(il_u32 a, il_u32 b) {
@@ -70,7 +74,7 @@ static inline int il_tanh22(int x) {
     const int lim = (4 << 22) - 1; x = x > lim ? lim : (x < -lim ? -lim : x);
     const short* t = IL_TANH + 512 + (x >> 15);              // v0.3: from the table's centre ((x + 2^24) >> 15 = (x >> 15) + 512)
     const int fr = x & 0x7fff, a = t[0];
-    return (a << 8) + (((t[1] - a) * fr) >> 7);
+    return il_shl(a, 8) + (((t[1] - a) * fr) >> 7);
 }
 // a stage's step: (d (Q26) x gm (Q11)) >> (3 + ge), d taken in Q18, rounded
 static inline int il_step(int d26, int gm, int sh, int rnd) { return ((d26 >> 8) * gm + rnd) >> sh; }   // rnd = 1 << (sh - 1)
@@ -85,14 +89,14 @@ static inline int il_sat(int* s) {
     // exactly while |v| <= IL_LT (the state's clamp), so the rare clamp is tested on the index
     int i = ((v >> 15) + 1) >> 1;
     if (__builtin_expect((il_u32)(i + 2048) > 4096u, 0)) { v = v > 0 ? IL_LT : -IL_LT; *s = v; i = v > 0 ? 2048 : -2048; }   // rare
-    return v + (IL_CORR[2048 + i] << 12);
+    return v + il_shl(IL_CORR[2048 + i], 12);
 }
 
 // the same over +-4 (the import's sampling filter: a driven input takes its stages past 2), the table's step 1/512
 static inline int il_sat4(int* s) {
     int v = *s;
     if ((il_u32)(v + IL_LT4) > 2u * (il_u32)IL_LT4) { v = v > 0 ? IL_LT4 : -IL_LT4; *s = v; }
-    return v + (IL_CORR4[(v + (4 << 26) + (1 << 16)) >> 17] << 13);
+    return v + il_shl(IL_CORR4[(v + (4 << 26) + (1 << 16)) >> 17], 13);
 }
 
 // ---------------------------------------------------------------- the filter (CEM3328, filter G)
@@ -113,7 +117,7 @@ static inline void il_coef(IlCoef* c, int code, int res) {
 static inline int il_cem(IlCem* f, const IlCoef* c, int x14) {
     const int xi = (il_clamp(x14, -65535, 65535) * c->in11) >> 3;           // Q14 x Q11 = Q25 -> Q22
     const int fb = c->km ? ((f->s[3] >> 10) * c->km) >> c->ksh : 0;          // Q16 x Q11 -> Q22; v0.7: none at RESO 0
-    const int u = il_tanh22(xi - fb) << 4, sh = c->sh, gm = c->gm;
+    const int u = il_shl(il_tanh22(xi - fb), 4), sh = c->sh, gm = c->gm;
     f->s[0] += il_step_t(u - f->t[0], gm, sh);       f->t[0] = il_sat(&f->s[0]);
     f->s[1] += il_step_t(f->t[0] - f->t[1], gm, sh); f->t[1] = il_sat(&f->s[1]);
     f->s[2] += il_step_t(f->t[1] - f->t[2], gm, sh); f->t[2] = il_sat(&f->s[2]);
@@ -134,6 +138,8 @@ struct IlLayer {
     il_u32 xb, xn, xq, xbk;                 // v0.10, il_render's: the crossfade's zone [xb, xb + xn), 2^23 / xn, backwards
     il_u32 nq;                              // v0.19: the layer's gain to full scale as a modulator, 32768 / its peak (1..128
                                             // codes from 128), at most 32767 (the caller's, worked out when the layer is loaded)
+    il_u32 pn[2], pq[2];                    // v0.25, il_render's: fwdbwd's turn crossfade at the loop start (0) and end (1):
+                                            // its length in frames each side of the turn, and 2^24 / it (il_pp_of)
 };
 
 // One voice's memory (as the base hands it, zeroed at first).
@@ -149,7 +155,18 @@ struct IlVoice {
                                             // 5: v0.13, the start offset's pseudo-random state
     il_u32 pan[6];                          // v0.17: AUTO PAN: 0 the place (0..7), 1 the key of the gains below, 2/3 left /
                                             // right gain Q8 (OUTPUT included), 4/5 their limits (illusions.cpp)
+    il_u32 keys[5];                         // v0.21 KEYS (illusions.cpp, il_keys_of): 0 the note latched at its start + 1
+                                            // (0: none yet), 1 the key of the values below, 2/3 layer 1 / 2 weight
+                                            // (Q15, 32768 = full), 4 the modulation's scale (Q15, 32768 = full)
+    il_u32 kh[3];                           // v0.22 (illusions.cpp): 0 the number of the heard note the voice took (0: none),
+                                            // 1 blocks left to look again once the step stands still, 2 the last block's step
+    il_u32 vel[5];                          // v0.23 VEL (illusions.cpp; v0.24 the return at key-up): 0 the velocity + 1 (0: no
+                                            // note begun), bit 8: the key let go; 1 vel mix's layer 2 share + 1 (Q16; 0: vel mix
+                                            // off at the note's start); 2 the OSC2 DETUNE offset (low 16 bits, signed) and the
+                                            // modulation's (high 16, signed) from vel det / vel mod; 3 the return's place since
+                                            // key-up, vel mix (low 16) and vel det (high 16); 4 vel mod's (low 16): 0..65535 (done)
 };
+static_assert(sizeof(IlVoice) <= 256, "the recipe's voice_bytes");
 
 // The controls of one block (from the knob values and the more values; filled by the caller).
 struct IlBlock {
@@ -159,6 +176,9 @@ struct IlBlock {
     int vol[2], tune[2];                    // v0.4: each layer's VOLUME (0 -inf, 1..73 = -48..+24 dB, 49 = 0 dB) and TUNE (cents)
     int quiet;                              // fade out and stay silent
     int mod_amt, mod_type;                  // v0.18: oscillator 2 modulating oscillator 1: 0..100 (0 off), IL_MOD_...
+    int kcut[2], kmcut, oct[2];             // v0.21 KEYS: what each layer's weight and the modulation's scale lose (Q15:
+                                            // 0 nothing, v0.20 to the bit, 32768 all), each layer's octave (v0.22: -4..+4); all 0:
+                                            // no KEYS (a block zeroed as before v0.21 plays as v0.20)
 };
 // v0.18 (Krikor): oscillator 2 modulates oscillator 1, a DOC frame at a time: RING (osc 1 x osc 2, from osc 1 alone to the
 // product), FM (osc 2 moves osc 1's step: up to +-1 x it), AM (the DOC's own sync/AM mode: osc 2's byte as osc 1's
@@ -206,7 +226,7 @@ static inline il_u32 il_move(IlVoice* v, int o, const IlLayer* L, il_u32 i, il_u
 // joins; BWD: the same over the first xn frames of the loop, toward i + span (the frames after its end). The DOC still
 // reads one frame a step, no interpolation: the mix is of two 8-bit codes, code = a + ((b - a) w >> 15), w from 0 to
 // just under 1 (Q15) along the zone. Ping-pong turns at the edges and needs none.
-static inline int il_xmix(int a, int b, il_u32 w) { return ((a + (((b - a) * (int)w) >> 15)) - 128) << 7; }
+static inline int il_xmix(int a, int b, il_u32 w) { return il_shl((a + (((b - a) * (int)w) >> 15)) - 128, 7); }
 static inline void il_xfade(const IlLayer* L, il_u32 i, int* vl, int* vr) {
     il_u32 d = i - L->xb; if (L->xbk) d = L->xn - 1u - d;
     const il_u32 w = (d * L->xq) >> 8, span = L->loop_end - L->loop_start, j = L->xbk ? i + span : i - span;
@@ -225,12 +245,49 @@ static inline il_u32 il_xf_len(const IlLayer* L) {           // the crossfade's 
     if (n > span) n = span;
     return n;
 }
+static inline void il_pp_of(IlLayer* L);
 static inline void il_xf_of(IlLayer* L, IlVoice* v, int l) {
-    L->xb = L->xn = L->xq = L->xbk = 0;
+    L->xb = L->xn = L->xq = L->xbk = 0; L->pn[0] = L->pn[1] = 0;   // v0.25: and fwdbwd's turn crossfade (pq read only with pn)
+    if (L->mode == IL_PPF || L->mode == IL_PPB) { if (L->fade && L->loop_end > L->loop_start) il_pp_of(L); return; }
     const il_u32 n = il_xf_len(L), back = L->mode == IL_BWD;
     if (!n) return;
     if (v->spare[2 * l] != n) { v->spare[2 * l] = n; v->spare[2 * l + 1] = il_udiv(1u << 23, n); }
     L->xn = n; L->xq = v->spare[2 * l + 1]; L->xbk = back; L->xb = back ? L->loop_start : L->loop_end - n;
+}
+// v0.25 (Krikor, option C's A): fwdbwd's turn crossfade, with the same value (fade 1 / fade 2). At a turn the wave's value
+// goes on but its slope flips (a corner: a click unless the turn is at a peak or a trough). Around each turn (the loop's
+// first frame lo and last frame hi), over the n frames s = 0..n-1 from it, the frame read is mixed with its mirror across
+// the turn (lo - s, hi + s: frames outside the loop), w = (n - s) / 2n of it: half at the turn, none n frames away. The
+// sound near a turn is then the wave's even part around it: no corner, so no click from the slope. The same frames are
+// read on the way in and on the way out. n = loop x fade % / 2 (100 %: the two turns' zones fill the loop), held for
+// each turn to the frames there are outside the loop (before lo, after hi). None without a loop, at 0 %, or in FWD / BWD.
+static inline il_u32 il_pp_len(const IlLayer* L, int end) {  // a turn's zone in frames (also the page's): 0 lo, 1 hi
+    if (L->loop_end <= L->loop_start || !L->fade || !L->frames || (L->mode != IL_PPF && L->mode != IL_PPB)) return 0;
+    const il_u32 span = L->loop_end - L->loop_start;
+    il_u32 n = il_mulhi(span * (L->fade > 100u ? 100u : L->fade), 21474837u);   // span x % / 200 (2^32 / 200)
+    const il_u32 room = end ? (L->frames > L->loop_end ? L->frames - L->loop_end : 0u) : L->loop_start;
+    return n > room ? room : n;
+}
+static il_u32 il_ppc[4];                                      // the last two lengths and their 2^24 / n (every voice's: n alone sets it)
+static inline il_u32 il_pp_q(il_u32 n) {
+    if (il_ppc[0] == n) return il_ppc[1];
+    if (il_ppc[2] == n) return il_ppc[3];
+    il_ppc[2] = il_ppc[0]; il_ppc[3] = il_ppc[1]; il_ppc[0] = n; il_ppc[1] = il_udiv(1u << 24, n);
+    return il_ppc[1];
+}
+static inline void il_pp_of(IlLayer* L) {                    // (il_xf_of's, for a fwdbwd layer with a loop and a fade)
+    const il_u32 n0 = il_pp_len(L, 0), n1 = il_pp_len(L, 1);
+    L->pn[0] = n0; L->pn[1] = n1;
+    if (n0) L->pq[0] = il_pp_q(n0);
+    if (n1) L->pq[1] = il_pp_q(n1);
+}
+// a frame near a turn: its mix with the mirror frame (il_osc, before the step; the asm does the same in il_line_x's ping-pong)
+static inline void il_ppmix(const IlLayer* L, il_u32 i, int* vl, int* vr) {
+    il_u32 s = i - L->loop_start, j, w;
+    if (s < L->pn[0]) { j = L->loop_start - s; w = ((L->pn[0] - s) * L->pq[0]) >> 10; }
+    else { s = L->loop_end - 1u - i; if (s >= L->pn[1]) return; j = L->loop_end - 1u + s; w = ((L->pn[1] - s) * L->pq[1]) >> 10; }
+    if (L->stereo) { *vl = il_xmix(L->data[2 * i], L->data[2 * j], w); *vr = il_xmix(L->data[2 * i + 1], L->data[2 * j + 1], w); }
+    else *vl = *vr = il_xmix(L->data[i], L->data[j], w);
 }
 
 // The DOC: one oscillator's frame value (Q14, left and right) and its step on, with its layer's loop. MODES 0: FWD or
@@ -240,9 +297,10 @@ static inline void il_osc(IlVoice* v, int o, const IlLayer* L, il_u32 inc, int* 
     if (!v->on[o] || L->frames == 0) { *vl = *vr = 0; return; }
     il_u32 i = v->idx[o];
     if (i >= L->frames) { v->on[o] = 0; *vl = *vr = 0; return; }
-    if (L->stereo) { *vl = ((int)L->data[2 * i] - 128) << 7; *vr = ((int)L->data[2 * i + 1] - 128) << 7; }
-    else { *vl = *vr = ((int)L->data[i] - 128) << 7; }
+    if (L->stereo) { *vl = il_shl((int)L->data[2 * i] - 128, 7); *vr = il_shl((int)L->data[2 * i + 1] - 128, 7); }
+    else { *vl = *vr = il_shl((int)L->data[i] - 128, 7); }
     if (L->xn && (il_u32)(i - L->xb) < L->xn) il_xfade(L, i, vl, vr);   // v0.10: in the loop's crossfade
+    if (MODES && (L->pn[0] | L->pn[1])) il_ppmix(L, i, vl, vr);         // v0.25: near a fwdbwd turn
     const il_u32 f = v->frac[o] + inc;
     if (MODES && L->mode != IL_FWD && L->mode != IL_TRIG) { v->frac[o] = f & 0xffffu; v->idx[o] = il_move(v, o, L, i, f >> 16); return; }
     i += f >> 16; v->frac[o] = f & 0xffffu;
@@ -357,9 +415,9 @@ static inline void il_filt_c(const IlFiltArgs* a) {
     const IlCoef* c = a->c; int ac = *a->ac; int* o = a->out; const int gain = a->gain;
     for (int k = 0; k < a->n; ++k, o += 2) {
         const int y = il_cem(&f, c, o[1]);                    // Q26, within +-2
-        int d = (y << 3) - ac; ac += ((d >> 11) * IL_C_AC) >> 11;   // Q29: C182 into 15k
+        int d = il_shl(y, 3) - ac; ac += ((d >> 11) * IL_C_AC) >> 11;   // Q29: C182 into 15k
         d = d > ((1 << 29) - 1) ? (1 << 29) - 1 : (d < -(1 << 29) ? -(1 << 29) : d);
-        const int l = gain == 32767 ? d << 2 : ((d >> 14) * gain) << 1;
+        const int l = gain == 32767 ? il_shl(d, 2) : il_shl((d >> 14) * gain, 1);
         o[0] = l; o[1] = l;
     }
     il_copy(a->f, &f, sizeof f); *a->ac = ac;
@@ -402,6 +460,8 @@ struct IlLineArgs {
     int mtype, mamt, mnq, mamc; il_u32 mstart0; int mdir0, mboost;   // 204 .. 228 (mtype: the asm's loop, type + 4 fast + 8 boost; v0.19 mnq: il_mod.nq)
     int mfast, mkq;                                           // 232: the fast loops (both FWD / TRIG, no crossfade); 236: v0.19, FM's kq
     int mw[5];                                                // 240: the asm's own words
+    // v0.25: fwdbwd's turn crossfade (IlLayer's pn / pq): on (either length), the lengths at lo and hi, 2^24 / them
+    int pz[2]; il_u32 pnl[2], pnh[2], pql[2], pqh[2];         // 260, 268, 276, 284, 292
 };
 static inline void il_osc_args(IlLineArgs* a, int o, const IlLayer* L, il_u32 inc) {
     a->data[o] = L->data; a->frames[o] = L->frames; a->inc[o] = inc; a->loop[o] = L->loop_end > L->loop_start;
@@ -414,6 +474,9 @@ static inline void il_osc_args(IlLineArgs* a, int o, const IlLayer* L, il_u32 in
     a->deg[o] = a->hi[o] <= a->lo[o]; a->degp[o] = a->lo[o] > 0 ? a->lo[o] : 0;
     a->L[o] = L;
     a->xb[o] = L->xb; a->xn[o] = L->xn; a->xq[o] = L->xq; a->xbk[o] = L->xbk;
+    a->pz[o] = (int)(L->pn[0] | L->pn[1]);                   // v0.25 (only a fwdbwd layer with a loop of 2 frames or more has one)
+    a->pnl[o] = L->pn[0]; a->pnh[o] = L->pn[1];               // (0 without one: il_line_x's turn loop reads them for both)
+    if (a->pz[o]) { a->pql[o] = L->pq[0]; a->pqh[o] = L->pq[1]; }
 }
 // the same frames with the PLAY MODEs (not PLAIN, no boost: both levels <= 32767): il_osc<1> and il_node, as il_run's
 static inline void il_line_x_c(const IlLineArgs* a) {
@@ -430,7 +493,7 @@ static inline int il_osc_c(IlVoice* v, int o, const IlLineArgs* a) {   // il_osc
     if (!v->on[o] || a->frames[o] == 0) return 0;
     il_u32 i = v->idx[o];
     if (i >= a->frames[o]) { v->on[o] = 0; return 0; }
-    int val = ((int)a->data[o][i] - 128) << 7;
+    int val = il_shl((int)a->data[o][i] - 128, 7);
     if (a->xn[o] && (il_u32)(i - a->xb[o]) < a->xn[o]) {      // v0.10: the crossfade (FWD here: toward i - span)
         const il_u32 w = ((i - a->xb[o]) * a->xq[o]) >> 8;
         val = il_xmix(a->data[o][i], a->data[o][i - a->span[o]], w);
@@ -473,7 +536,10 @@ static_assert(__builtin_offsetof(IlLineArgs, lim) == 20 && __builtin_offsetof(Il
               && __builtin_offsetof(IlLineArgs, xbk) == 192 && __builtin_offsetof(IlLineArgs, sel) == 200, "illusions_filt_bfin.h reads IlLineArgs at these offsets");
 static_assert(__builtin_offsetof(IlLineArgs, mtype) == 204 && __builtin_offsetof(IlLineArgs, mstart0) == 220 && __builtin_offsetof(IlLineArgs, mboost) == 228
               && __builtin_offsetof(IlLineArgs, mfast) == 232 && __builtin_offsetof(IlLineArgs, mkq) == 236 && __builtin_offsetof(IlLineArgs, mnq) == 212
-              && __builtin_offsetof(IlLineArgs, mw) == 240 && sizeof(IlLineArgs) == 260, "il_line_mod reads IlLineArgs at these offsets (v0.18)");
+              && __builtin_offsetof(IlLineArgs, mw) == 240, "il_line_mod reads IlLineArgs at these offsets (v0.18)");
+static_assert(__builtin_offsetof(IlLineArgs, pz) == 260 && __builtin_offsetof(IlLineArgs, pnl) == 268 && __builtin_offsetof(IlLineArgs, pnh) == 276
+              && __builtin_offsetof(IlLineArgs, pql) == 284 && __builtin_offsetof(IlLineArgs, pqh) == 292 && sizeof(IlLineArgs) == 300,
+              "il_line_x's ping-pong reads IlLineArgs at these offsets (v0.25)");
 extern "C" void il_line_x(const IlLineArgs* a);
 extern "C" void il_line_b(const IlLineArgs* a);
 extern "C" void il_line_mod(const IlLineArgs* a);            // v0.18
@@ -563,15 +629,15 @@ static inline void il_run(IlVoice* v, const IlCoef* cp, const IlLayer* L0, const
             if ((gain_to - gain) * (gain_to > gain ? 1 : -1) < 0 || gain < 0 || gain > 32767) gain = gain_to;
         }
         int y = il_cem(&f0, &c, v->bin[0][bi]);               // Q26, within +-2
-        int d = (y << 3) - ac0; ac0 += ((d >> 11) * IL_C_AC) >> 11;   // Q29: C182 into 15k
+        int d = il_shl(y, 3) - ac0; ac0 += ((d >> 11) * IL_C_AC) >> 11;   // Q29: C182 into 15k
         d = d > ((1 << 29) - 1) ? (1 << 29) - 1 : (d < -(1 << 29) ? -(1 << 29) : d);
-        const int l = gain == 32767 ? d << 2 : ((d >> 14) * gain) << 1;   // Q31 (1.0 of s3: full scale); the fade Q15
+        const int l = gain == 32767 ? il_shl(d, 2) : il_shl((d >> 14) * gain, 1);   // Q31 (1.0 of s3: full scale); the fade Q15
         int r = l;
         if (STEREO) {
             y = il_cem(&f1, &c, v->bin[1][bi]);
-            d = (y << 3) - ac1; ac1 += ((d >> 11) * IL_C_AC) >> 11;
+            d = il_shl(y, 3) - ac1; ac1 += ((d >> 11) * IL_C_AC) >> 11;
             d = d > ((1 << 29) - 1) ? (1 << 29) - 1 : (d < -(1 << 29) ? -(1 << 29) : d);
-            r = gain == 32767 ? d << 2 : ((d >> 14) * gain) << 1;
+            r = gain == 32767 ? il_shl(d, 2) : il_shl((d >> 14) * gain, 1);
         }
         out[2 * k] = l; out[2 * k + 1] = r;
         ++bi;
@@ -591,29 +657,44 @@ static inline void il_render(IlVoice* v, const IlBlock* b, int* out, int frames)
     const il_u32 inc0 = il_tune(L0->st >= 30 && L0->st <= 99 ? il_mulhi(b->step, IL_PITCH[L0->st - 30]) : 0, b->tune[0]);
     il_u32 inc1 = il_tune(L1->st >= 30 && L1->st <= 99 ? il_mulhi(b->step, IL_PITCH[L1->st - 30]) : 0, b->tune[1]);
     const int note = il_note_of(b->step);
+    // v0.21 KEYS: each layer's octave (before the detune: an offset in Hz, as on the Mirage, whose halving goes by the
+    // note layer 2 sounds at)
+    const int o0 = il_clamp(b->oct[0], -4, 4), o1 = il_clamp(b->oct[1], -4, 4);   // v0.22: -4..+4 (was -2..+2)
+    il_u32 inc0o = inc0;
+    if (o0 > 0) inc0o <<= o0; else if (o0 < 0) inc0o >>= -o0;
+    if (o1 > 0) inc1 <<= o1; else if (o1 < 0) inc1 >>= -o1;
     {   // v0.13: the Mirage's detune [33], on oscillator 2's frequency word (x 128 to the 16.16 step), halved under note 52
         int dt = il_clamp(b->detune, 0, 99);
-        if (note < 52 && dt != 1) dt >>= 1;
+        if (note + 12 * o1 < 52 && dt != 1) dt >>= 1;
         inc1 += (il_u32)dt << 7;
     }
     // the layers' levels (MIX: 0 layer 1 alone, 50 both full, 100 layer 2 alone), Q15
     const int mix = il_clamp(b->mix, 0, 100);
-    const int ga = il_weight(mix <= 50 ? 32767 : (100 - mix) * 655, b->vol[0]), gb = il_weight(mix >= 50 ? 32767 : mix * 655, b->vol[1]);
+    int wa = mix <= 50 ? 32767 : (100 - mix) * 655, wb = mix >= 50 ? 32767 : mix * 655;
+    if (b->kcut[0]) wa = (wa * (32768 - il_clamp(b->kcut[0], 0, 32768))) >> 15;   // v0.21 KEYS: the note's place in the zones
+    if (b->kcut[1]) wb = (wb * (32768 - il_clamp(b->kcut[1], 0, 32768))) >> 15;   // (LAYER MIX kept as a trim on top)
+    const int ga = il_weight(wa, b->vol[0]), gb = il_weight(wb, b->vol[1]);
     // the filter: the Mirage's cutoff code (cutoff x 2, + (note - 24) x tracking / 2), resonance
     const int code = 2 * il_clamp(b->freq, 0, 99) + (((note > 24 ? note - 24 : 0) * il_clamp(b->track, 0, 4)) >> 1);
     IlCoef c; il_coef(&c, code, b->res);
     const int stereo = (L0->stereo && L0->frames) || (L1->stereo && L1->frames);
-    il_mod.on = b->mod_amt > 0 && L1->frames;                 // v0.18: oscillator 2 modulating oscillator 1
-    il_u32 inc0m = inc0;
+    const int kms = 32768 - il_clamp(b->kmcut, 0, 32768);     // v0.21 KEYS: the modulation off / on / following the fade
+    il_mod.on = b->mod_amt > 0 && L1->frames && kms > 0;      // v0.18: oscillator 2 modulating oscillator 1
+    il_u32 inc0m = inc0o;
     if (il_mod.on) {
         il_mod.type = il_clamp(b->mod_type, 0, IL_MODS - 1); il_mod.amt = (il_clamp(b->mod_amt, 0, 100) * 10486) >> 5;
+        if (kms != 32768) il_mod.amt = (il_mod.amt * kms) >> 15;
         il_mod.start0 = il_start_of(L0); il_mod.dir0 = il_dir_of(L0);
         il_mod.nq = (int)(L1->nq > 32767u ? 32767u : L1->nq);   // v0.19: oscillator 2's layer at full scale
         {   // v0.19: FM's index, up to 8 x oscillator 2's step: kq = inc1 x amt x 8 / 2^27 (inc1 x (amt << 8) / 2^32)
             const il_u32 k = il_mulhi(inc1, (il_u32)il_mod.amt << 8);
             il_mod.kq = (int)(k > 32767u ? 32767u : k);
         }
-        if (il_mod.type == IL_MOD_SYNC) { const int c = il_clamp(b->mod_amt, 0, 100) * 24; inc0m = il_tune(il_tune(inc0, c > 1200 ? 1200 : c), c > 1200 ? c - 1200 : 0); }
+        if (il_mod.type == IL_MOD_SYNC) {
+            int c = il_clamp(b->mod_amt, 0, 100) * 24;
+            if (kms != 32768) c = (c * kms) >> 15;            // v0.21
+            inc0m = il_tune(il_tune(inc0o, c > 1200 ? 1200 : c), c > 1200 ? c - 1200 : 0);
+        }
     }
     v->gain_to = b->quiet ? 0 : 32767;
     const int plain = (L0->mode == IL_FWD || L0->mode == IL_TRIG) && (L1->mode == IL_FWD || L1->mode == IL_TRIG) && ga <= 32767 && gb <= 32767;
@@ -652,6 +733,56 @@ static inline void il_render(IlVoice* v, const IlBlock* b, int* out, int frames)
             v->sounding = 0;
         }
     }
+}
+
+// v0.21 (Krikor) KEYS: the two layers across the keys. A note's place (its note at its start, latched: a bend or a glide
+// never moves it across the zones): layer 1 alone under the fade, layer 2 alone over it, an equal-power crossfade
+// between (layer 1 cos, layer 2 sin of the fade's quarter turn). The fade: xfade semitones centred on split + offset
+// (lo = split + offset - xfade / 2, hi = lo + xfade); xfade 0: layer 2 from split + offset up. The modulation: 0 on
+// (unchanged), 1 off (none on any note), 2 follows the fade: none under it, rising to full at 65 % of it, full over it.
+// Worked out when the note or a value changes (one division), kept in the voice (keys[1..4]).
+static const unsigned short IL_QSIN[65] = {0, 804, 1608, 2411, 3212, 4011, 4808, 5602, 6393, 7180, 7962, 8740, 9512, 10279, 11039,
+    11793, 12540, 13279, 14010, 14733, 15447, 16151, 16846, 17531, 18205, 18868, 19520, 20160, 20788, 21403, 22006, 22595,
+    23170, 23732, 24279, 24812, 25330, 25833, 26320, 26791, 27246, 27684, 28106, 28511, 28899, 29269, 29622, 29957, 30274,
+    30572, 30853, 31114, 31357, 31581, 31786, 31972, 32138, 32286, 32413, 32522, 32610, 32679, 32729, 32758, 32767};   // sin(i / 64 x pi / 2), Q15
+static inline int il_qsin(il_u32 t16) {                     // t in Q16, 0..65536: sin(t x pi / 2), Q15 (32768 at 1)
+    if (t16 >= 65536u) return 32768;
+    const il_u32 i = t16 >> 10, f = t16 & 1023u;
+    return (int)IL_QSIN[i] + (((int)IL_QSIN[i + 1] - (int)IL_QSIN[i]) * (int)f >> 10);
+}
+enum { IL_KMOD_ON = 0, IL_KMOD_OFF = 1, IL_KMOD_FOLLOW = 2 };
+// v0.24 (Krikor): the return at key-up: a vel page's red knob 0 off, 1..127 the time (10 ms .. ~9.5 s, even in log) the
+// note takes after its key is let go to glide back: vel mix to the other layer (layer 2's share s -> 1 - s), vel det and
+// vel mod to the knob's own value (the offset -> 0). A 16-bit place a voice and page, this much further each block of
+// 128 frames at 88.2 kHz (65536 / (time x 689.06), rounded).
+static const unsigned short IL_RET_INC[128] = {0, 9511, 9004, 8523, 8068, 7638, 7231, 6845, 6480, 6134, 5807, 5497, 5204, 4926, 4663, 4415, 4179, 3956, 3745, 3545, 3356, 3177, 3008, 2847, 2695, 2551, 2415, 2287, 2165, 2049, 1940, 1836, 1738, 1646, 1558, 1475, 1396, 1322, 1251, 1184, 1121, 1061, 1005, 951, 900, 852, 807, 764, 723, 684, 648, 613, 581, 550, 520, 493, 466, 441, 418, 396, 375, 355, 336, 318, 301, 285, 270, 255, 242, 229, 216, 205, 194, 184, 174, 165, 156, 147, 140, 132, 125, 118, 112, 106, 100, 95, 90, 85, 81, 76, 72, 68, 65, 61, 58, 55, 52, 49, 47, 44, 42, 40, 37, 35, 34, 32, 30, 28, 27, 26, 24, 23, 22, 20, 19, 18, 17, 16, 16, 15, 14, 13, 13, 12, 11, 11, 10, 10};
+// v0.23 (Krikor) VEL: a note's velocity (0..127, taken once at its start) against a page's split and fade, Q16 (0..65536):
+// 0 under the fade, 65536 over it, an even ramp between (the fade centred on the split; fade 0: 65536 from the split up).
+// One division, at a note's start only. (v0.24: v0.23's velocity band "return" dropped, Krikor)
+static inline il_u32 il_vel_t(int vel, int split, int xfade) {
+    vel = il_clamp(vel, 0, 127); split = il_clamp(split, 0, 127); xfade = il_clamp(xfade, 0, 127);
+    const int lo = split - (xfade >> 1), hi = lo + xfade;
+    if (xfade == 0) return vel >= split ? 65536u : 0u;
+    if (vel >= hi) return 65536u;
+    if (vel <= lo) return 0u;
+    return il_udiv((il_u32)(vel - lo) << 16, (il_u32)xfade);
+}
+static inline void il_keys_of(IlVoice* v, int note, int split, int xfade, int offset, int kmod) {
+    split = il_clamp(split, 0, 127); xfade = il_clamp(xfade, 0, 48); offset = il_clamp(offset, -24, 24); kmod = il_clamp(kmod, 0, 2);
+    const il_u32 key = 0x80000000u | ((il_u32)note << 24) | ((il_u32)split << 16) | ((il_u32)xfade << 9) | ((il_u32)(offset + 24) << 2) | (il_u32)kmod;
+    if (v->keys[1] == key) return;
+    v->keys[1] = key;
+    const int lo = split + offset - (xfade >> 1), hi = lo + xfade;
+    il_u32 t = 0, t65 = 0;                                    // the place in the fade, Q16; and against 65 % of it
+    if (xfade == 0) t = t65 = note >= split + offset ? 65536u : 0u;
+    else if (note >= hi) t = t65 = 65536u;
+    else if (note > lo) {
+        t = il_udiv((il_u32)(note - lo) << 16, (il_u32)xfade);
+        t65 = il_udiv((il_u32)(note - lo) * 6553600u, (il_u32)xfade * 65u);   // (n - lo) / (0.65 xfade), Q16
+        if (t65 > 65536u) t65 = 65536u;
+    }
+    v->keys[2] = (il_u32)il_qsin(65536u - t); v->keys[3] = (il_u32)il_qsin(t);
+    v->keys[4] = kmod == IL_KMOD_OFF ? 0u : kmod == IL_KMOD_FOLLOW ? (t65 >= 65536u ? 32768u : t65 >> 1) : 32768u;
 }
 
 // ---------------------------------------------------------------- the import
@@ -695,19 +826,19 @@ static inline void il_imp_begin(IlImp* m, int drive, int st) {
     m->step = IL_I_STEP[st - 30];
 }
 static inline int il_imp_analog(IlImp* m, int u, unsigned char* out) {   // u: Q15 of the OP-1's full scale
-    const int x26 = (((u >> 1) * m->km) >> (m->ks - 1)) << 4;            // Q22 -> Q26 (|a| <= 7.7); u >> 1: the resampler's
+    const int x26 = il_shl(((u >> 1) * m->km) >> (m->ks - 1), 4);            // Q22 -> Q26 (|a| <= 7.7); u >> 1: the resampler's
                                                                          // overshoot past full scale times km would wrap
     int d = x26 - m->jack_lp; m->jack_lp += ((d >> 11) * IL_I_JACK) >> 11;
-    IlCem* c = &m->cem; const int uu = il_tanh22(d >> 4) << 4, sh = m->sh, gm = m->gm;
+    IlCem* c = &m->cem; const int uu = il_shl(il_tanh22(d >> 4), 4), sh = m->sh, gm = m->gm;
     c->s[0] += il_step(uu - c->t[0], gm, sh, 1 << (sh - 1));       c->t[0] = il_sat4(&c->s[0]);
     c->s[1] += il_step(c->t[0] - c->t[1], gm, sh, 1 << (sh - 1)); c->t[1] = il_sat4(&c->s[1]);
     c->s[2] += il_step(c->t[1] - c->t[2], gm, sh, 1 << (sh - 1)); c->t[2] = il_sat4(&c->s[2]);
     c->s[3] += il_step(c->t[2] - c->t[3], gm, sh, 1 << (sh - 1)); c->t[3] = il_sat4(&c->s[3]);
-    d = (c->s[3] << 2) - m->ac_lp; m->ac_lp += ((d >> 11) * IL_I_AC) >> 11;            // Q28 (s3 within +-4)
+    d = il_shl(c->s[3], 2) - m->ac_lp; m->ac_lp += ((d >> 11) * IL_I_AC) >> 11;            // Q28 (s3 within +-4)
     const int vs20 = il_tab20(IL_SUMMER, (((d >> 14) * 14343) >> 3) + (16 << 24), 19);  // summer 1.75084 x, its swing; Q20
-    d = (vs20 << 6) - m->cin_lp; m->cin_lp += ((d >> 11) * IL_I_CIN) >> 11;           // C80 into R3, Q26
+    d = il_shl(vs20, 6) - m->cin_lp; m->cin_lp += ((d >> 11) * IL_I_CIN) >> 11;           // C80 into R3, Q26
     const int vout20 = il_tab20(IL_COMP_OUT, -(d >> 2) + (16 << 24), 19);              // unity gain: -cin, the cell, the swing
-    d = (vout20 << 7) - m->c70_lp; m->c70_lp += ((d >> 11) * IL_I_C70) >> 11;          // Q27
+    d = il_shl(vout20, 7) - m->c70_lp; m->c70_lp += ((d >> 11) * IL_I_C70) >> 11;          // Q27
     const int vbuf20 = il_tab20(IL_SHIFT, (d >> 3) + (8 << 24), 18);
     int n = 0;
     while (m->rel <= 0) {

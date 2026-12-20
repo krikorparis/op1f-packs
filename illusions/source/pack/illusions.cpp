@@ -21,7 +21,9 @@
 // (main view: shift + red click, red knob); the loop end zoomed shows the loop's join), v0.16 (2026-12-18: the freespace page (graphics/freespace, anim_B3): a plain
 // page, the panes taller and closer, the layer labels upright at the left, each layer's sample info inside its pane's
 // top right, values and names lower and spread to the sides, a pixel-art Escher building with six little people in the
-// middle; skin H gone; the sound unchanged), by Krikor.
+// middle; skin H gone; the sound unchanged), v0.20 (2026-12-18: factory presets, option A: a bundled sound carries a
+// code in the hidden value 6 "preset"; a sound with that code and no values of its own gets the preset's more values,
+// its layers read from the pack (illusions_presets.h, presets/gen_presets.py), then the code is set back to 0), by Krikor.
 //
 // What the owner meets: `illusions` in the unit's engine list (shift and T1 on a synth sound). Each voice plays two
 // layers of 8-bit wavesamples through the Mirage's DOC, its voice line and its CEM3328 filter (filter G, with
@@ -50,14 +52,15 @@
 #include "illusions_dsp.h"
 #include "illusions_filt_bfin.h"
 #include "illusions_fs.h"                                 // v0.16: the freespace building (graphics/freespace/gen_fs_data.py)
+#include "illusions_presets.h"                            // v0.20: the factory presets (presets/gen_presets.py)
 
 typedef unsigned int u32;
 typedef unsigned char u8;
 
 extern "C" const Op1fCard op1f_card_illusions OP1F_NAMED("op1f_card_illusions");
 
-enum { ASK_ENGINE = 0, ASK_MEMORY = 1, FOLDER = 0, SLOTS = 8, LAYERS = 2, FRAMES = 128 };
-enum { P_FREQ = 0, P_RESO = 1, P_DETUNE = 2, P_MIX = 3, P_RATE = 4, PARAMS = 5 };
+enum { ASK_ENGINE = 0, ASK_MEMORY = 1, ASK_NOTES = 2, FOLDER = 0, SLOTS = 8, LAYERS = 2, FRAMES = 128 };
+enum { P_FREQ = 0, P_RESO = 1, P_DETUNE = 2, P_MIX = 3, P_RATE = 4, P_PRESET = 5, PARAMS = 6 };   // v0.20: value 6, the factory preset's code (no knob turns it)
 enum { KEY_TRACK = 2 };                                   // the Mirage's key tracking, fixed at the middle of its 0..4
 // More values, ten a layer (layer 2's at +10): positions in frames = page x 256 + fine (pages: the Mirage's, of 256 frames)
 enum { F_LOOP = 0, F_LSTART = 1, F_LEND = 3, F_START = 5, F_END = 7, F_FILE = 9, PER_LAYER = 10, M_DRIVE = 20 };
@@ -76,7 +79,25 @@ enum { M_OUT = 30, MORES_V15 = 31, OUT_DB_MOST = 24 };
 enum { M_PAN = 31, MORES_V17 = 32, PAN_MOST = 100 };
 // v0.18 (Krikor): oscillator 2 modulating oscillator 1 (INPUT, the advanced page: red knob the amount, 0 off; shift + red
 // click the type: ring, fm, am (the DOC's), sync; see IL_MOD_ in illusions_dsp.h)
-enum { M_MOD = 32, M_MODT = 33, MORES = 34, MOD_MOST = 100 };
+enum { M_MOD = 32, M_MODT = 33, MORES_V18 = 34, MOD_MOST = 100 };
+// v0.21 (Krikor): KEYS, the two layers across the keys (EDIT, then a red click): on / off, SPLIT (the fade's centre, a
+// note), XFADE (semitones, 0: a hard split), its OFFSET from the split (shift + ochre), each layer's octave, and what the
+// modulation does with keys on (0 on, 1 off, 2 follows the fade: IL_KMOD_ in illusions_dsp.h). Layer 2 without a sample
+// of its own: no effect.
+enum { M_KEYS = 34, M_SPLIT = 35, M_XFADE = 36, M_XOFF = 37, M_OCT1 = 38, M_OCT2 = 39, M_KMOD = 40, MORES_V21 = 41,
+       XFADE_MOST = 48, XOFF_MOST = 24, OCT_MOST = 4 };   // v0.22: OCT -4..+4 (was -2..+2)
+// v0.23 (Krikor) VEL/KEYS: the KEYS view holds four pages, keymap (v0.21's KEYS) / vel mix / vel det / vel mod; shift + blue
+// click goes to the next, a blue click turns the page shown on or off; each keeps its values, all can be on together.
+// Each vel page: on, SPLIT (a velocity), XFADE (velocities), grey (vel mix: the way, 0 layer 1 soft -> layer 2 hard, 1 the
+// reverse; vel det / vel mod: a signed amount at the top of the curve), red return (v0.24, Krikor: 0 off, 1..127 a time,
+// 10 ms .. 9.5 s: after key-up vel mix glides to the other layer, vel det / vel mod back to the knob's own value; v0.23's
+// velocity band dropped). Worked out once at a note's start (il_vel_t), the return a block after key-up; keymap and vel
+// mix multiply.
+enum { KP_KEYS = 0, KP_MIX = 1, KP_DET = 2, KP_MOD = 3, KPAGES = 4,
+       VF_ON = 0, VF_SPLIT = 1, VF_XFADE = 2, VF_GREY = 3, VF_RET = 4, PER_VEL = 5, M_VEL = 41, MORES = 56,
+       VXF_MOST = 127, VDET_MOST = 99, VMOD_MOST = 100 };
+static inline u32 vm(u32 page, u32 field) { return (u32)M_VEL + (page - 1u) * (u32)PER_VEL + field; }   // page 1..3
+static_assert((int)IL_PRESET_MORES == (int)MORES, "illusions_presets.h made from this recipe's more values");
 // v0.10 (Krikor): three PLAY MODEs, fwd / bwd / fwdbwd (sampler style: with a loop on, from start / from end, then the loop;
 // fwdbwd back and forth in the loop). Values 3 (pp bwd) and 4 (trig) of older sounds play fwdbwd and fwd.
 enum { N_MODES = 3 };
@@ -126,7 +147,129 @@ static void spans_of(const int* more, u32 count, u32 layer, u32 frames, IlLayer*
     if (ls < le) { L->loop_start = ls; L->loop_end = le; }
 }
 
+// ---------------------------------------------------------------- v0.22: the notes heard (KEYS' note, the keyboard's lit keys)
+// Krikor (v0.21 test): with a hard split on c5 some notes took the wrong layer, going up layer 1 went on over the split,
+// going down layer 2 went on under it. v0.21 took a note's place from the step of its first block, and the step includes
+// glide (level-9.md), so that block still carried the pitch the voice glided from: the note read lags behind the one
+// played. v0.22 hears the notes themselves (level 5's "notes": every note the synth is asked to begin, from the
+// keyboard, MIDI or a sequencer, with its number), and a voice that begins takes the young heard note not yet taken
+// nearest its step (one note: that one, whatever the glide). Once its step stands still two blocks running (the glide
+// over; looked at for at most KH_SETTLE blocks) it looks again: the sound's own octave is learned (the step an octave or
+// more from the heard note, within a semitone), and if another heard note of the moment matches the step exactly and its
+// own does not (a chord whose notes the first blocks mixed up) it takes that one. Where no note was heard (an extra
+// sound, a note asked before the ask was there) the step's note as in v0.21. The note kept in keys[0] is the heard note
+// plus the sound's octave, the step's own scale as before.
+enum { HEARD_RING = 16, HEARD_YOUNG = 400, HEARD_FAR = 36, KH_SETTLE = 64 };
+static volatile u32 heard_head;                           // begins heard so far
+static volatile u32 heard_seq[HEARD_RING];                // that begin's number (1..), 0: none yet
+static volatile u32 heard_at[HEARD_RING];                 // render_tick when it was heard
+static volatile u8 heard_key[HEARD_RING];                 // its note, 0..127
+static u32 heard_taken[HEARD_RING];                       // the number of the begin a voice took there (audio thread)
+static volatile u32 render_tick;                          // illusions_render's calls (a clock that runs while voices sound)
+static int heard_oct[SLOTS];                              // each slot's sound's own octave, semitones (a multiple of 12)
+static volatile u8 lit_vel[SLOTS][8];                     // v0.23: each voice's velocity + 1 while its key is down (the vel pages' bar)
+static volatile u32 vel_lo, vel_hi, vel_notes, vel_reset = 1;
+static u32 vel_said_at, vel_said_notes;                   // v0.23: the frame's last velocity log line   // v0.23: the lowest / highest velocity since the last log line
+static volatile u8 lit_note[SLOTS][8];                    // v0.22: each voice's note + 1 while its key is down (the page's keyboard)
+
+extern "C" void illusions_note(const Op1fNote* e) OP1F_NAMED("illusions_note");
+extern "C" void illusions_note(const Op1fNote* e) {       // any thread, the audio thread too: a few stores, no wait, no line
+    if (!e || e->bytes < 24u || e->what != (u32)OP1F_NOTE_BEGINS || e->host != 0u || e->note > 127u) return;
+    const u32 n = heard_head + 1u, i = n & (u32)(HEARD_RING - 1);
+    heard_seq[i] = 0u; heard_key[i] = (u8)e->note; heard_at[i] = render_tick; heard_seq[i] = n; heard_head = n;
+}
+// The heard note for a voice at step note `sn`: of the young begins not taken (any: taken or not; and the voice's own,
+// `own`), the one whose note plus the sound's octave is nearest sn (the newer on a tie), within HEARD_FAR semitones; its
+// ring index, or -1.
+static int heard_pick(int sn, u32 slot, u32 own, int any, int* dist) {
+    const u32 head = heard_head, tick = render_tick;
+    int best = -1, bd = HEARD_FAR + 1; u32 bs = 0;
+    for (u32 k = 0; k < (u32)HEARD_RING; ++k) {
+        const u32 s = heard_seq[k];
+        if (!s || head - s >= (u32)HEARD_RING) continue;
+        if (s != own && ((!any && heard_taken[k] == s) || tick - heard_at[k] > (u32)HEARD_YOUNG)) continue;
+        int d = sn - heard_oct[slot] - (int)heard_key[k]; if (d < 0) d = -d;
+        if (d < bd || (d == bd && s > bs)) { bd = d; best = (int)k; bs = s; }
+    }
+    if (dist) *dist = bd;
+    return best;
+}
+static inline u32 heard_note_of(u32 slot, int k) { return (u32)il_clamp((int)heard_key[k] + heard_oct[slot], 0, 127); }
+// At a voice's note-on (begin) or each block after it: the note it keeps (keys[0] = note + 1). 0 / 1.
+static void heard_track(IlVoice* v, u32 slot, il_u32 step, int begin) {
+    const int sn = il_note_of(step);
+    if (begin) {
+        v->keys[0] = (il_u32)sn + 1u; v->kh[0] = 0; v->kh[1] = KH_SETTLE; v->kh[2] = step;
+        const int k = heard_pick(sn, slot, 0u, 0, 0);
+        if (k >= 0) { const u32 s = heard_seq[k]; heard_taken[k] = s; v->kh[0] = s; v->keys[0] = heard_note_of(slot, k) + 1u; }
+        return;
+    }
+    if (!v->kh[1]) return;
+    if (step != v->kh[2]) { v->kh[2] = step; --v->kh[1]; return; }   // still gliding (or bent, or an LFO on the pitch)
+    v->kh[1] = 0;                                         // stands still: looked at once, then kept
+    if (!v->kh[0]) return;
+    int i = (int)(v->kh[0] & (u32)(HEARD_RING - 1));
+    if (heard_seq[i] != v->kh[0]) return;                 // its begin already written over: kept as it is
+    {   // the sound's own octave: the step an octave or more from the heard note, within a semitone (a bend left aside)
+        const int d = sn - (int)heard_key[i]; int o = 0;
+        while (d - o > 6) o += 12;
+        while (d - o < -6) o -= 12;
+        if (d - o <= 1 && d - o >= -1) heard_oct[slot] = o;
+    }
+    int dn = sn - (int)heard_note_of(slot, i); if (dn < 0) dn = -dn;
+    if (dn != 0) {                                        // a chord mixed up: the heard note the step stands on (taken by
+        int dk = 0; const int k = heard_pick(sn, slot, v->kh[0], 1, &dk);   // another voice or not: that one looks again too)
+        if (k >= 0 && k != i && dk == 0) { heard_taken[k] = heard_seq[k]; v->kh[0] = heard_seq[k]; i = k; }
+    }
+    const il_u32 kept = heard_note_of(slot, i) + 1u;
+    if (v->keys[0] != kept) { v->keys[0] = kept; v->keys[1] = 0; }
+}
+
 extern "C" void illusions_render(const Op1fVoiceBlock* now) OP1F_NAMED("illusions_render");
+// v0.24 (Krikor) the return at key-up: a 16-bit place a page (vel[3] / vel[4]), IL_RET_INC[time] further each block after
+// the key is let go; 65535 is the end (taken as 65536: the whole way). A time turned to 0 during a return stops it there.
+static inline il_u32 ret_step(il_u32 place, int r) {
+    if (r <= 0) return place;
+    place += IL_RET_INC[r > 127 ? 127 : r];
+    return place > 65535u ? 65535u : place;
+}
+static inline il_u32 ret_f(il_u32 place) { return place >= 65535u ? 65536u : place; }
+static inline int ret_off(int o, il_u32 f) {               // the offset o x (1 - f), rounded (f 0: o, f 65536: 0)
+    if (!f) return o;
+    const int k = (int)(65536u - f);
+    return o >= 0 ? (o * k + 32768) >> 16 : -((-o * k + 32768) >> 16);
+}
+static inline il_u32 vel_share(const IlVoice* v) {           // vel mix on (vel[1] != 0): layer 2's share now, Q16; returning
+    const int s0 = (int)v->vel[1] - 1;                       // s0 -> 1 - s0 (in 32 bits: the unit links no 64-bit multiply)
+    const il_u32 f = ret_f(v->vel[3] & 0xffffu);
+    return f ? (il_u32)(s0 + ((((65536 - 2 * s0) >> 1) * (int)(f >> 1)) >> 14)) : (il_u32)s0;
+}
+static inline int vel_off(const IlVoice* v, u32 mod) {       // vel det (0) / vel mod (1): the offset now
+    const int o = mod ? (int)v->vel[2] >> 16 : (int)(short)(v->vel[2] & 0xffffu);
+    return o ? ret_off(o, ret_f(mod ? v->vel[4] : v->vel[3] >> 16)) : 0;
+}
+// v0.23 VEL: a voice's velocity pages, worked out once at its note's start (nothing a sample, nothing a later block)
+static void vel_latch(IlVoice* v, const int* more, u32 count, int velocity) {
+    const int vel = il_clamp(velocity >> 24, 0, 127);      // MIDI's 0..127 in the top byte
+    v->vel[0] = (il_u32)vel + 1u; v->vel[1] = v->vel[2] = v->vel[3] = v->vel[4] = 0u;   // v0.24: vel mix off, no offsets, places 0
+    if (count < (u32)MORES) return;                       // an older sound: no vel pages
+    if (more[vm(KP_MIX, VF_ON)]) {                        // layer 2's share (equal power, as keymap: the weights a block, v0.24)
+        const il_u32 t = il_vel_t(vel, more[vm(KP_MIX, VF_SPLIT)], more[vm(KP_MIX, VF_XFADE)]);
+        v->vel[1] = (more[vm(KP_MIX, VF_GREY)] ? 65536u - t : t) + 1u;   // the reverse way: layer 2 soft, layer 1 hard
+    }
+    int off[2] = {0, 0};
+    for (u32 p = (u32)KP_DET; p <= (u32)KP_MOD; ++p) {
+        if (!more[vm(p, VF_ON)]) continue;
+        const int most = p == (u32)KP_DET ? VDET_MOST : VMOD_MOST, a = il_clamp(more[vm(p, VF_GREY)], -most, most);
+        const int t = (int)il_vel_t(vel, more[vm(p, VF_SPLIT)], more[vm(p, VF_XFADE)]);
+        off[p - (u32)KP_DET] = a >= 0 ? (a * t + 32768) >> 16 : -((-a * t + 32768) >> 16);   // a x t, rounded
+    }
+    v->vel[2] = ((il_u32)off[0] & 0xffffu) | ((il_u32)off[1] << 16);   // v0.24: vel det low 16 bits, vel mod high 16 (signed)
+    if (vel_reset) { vel_lo = vel_hi = (u32)vel; vel_reset = 0; }   // the log's lowest / highest
+    else { if ((u32)vel < vel_lo) vel_lo = (u32)vel; if ((u32)vel > vel_hi) vel_hi = (u32)vel; }
+    vel_notes = vel_notes + 1u;
+}
+
 extern "C" void illusions_render(const Op1fVoiceBlock* now) {
     int* out = now->out;
     IlVoice* v = (IlVoice*)now->state;
@@ -134,6 +277,7 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
     if (now->bytes < (u32)BLOCK_LEVEL_9 || v == 0) { for (u32 k = 0; k < 2u * (u32)FRAMES; ++k) out[k] = 0; return; }
     if (now->events & (u32)OP1F_VOICE_FRESH) { u32* w = (u32*)v; for (u32 i = 0; i < (u32)(sizeof(IlVoice) / 4); ++i) w[i] = 0; }
     const u32 slot = now->slot & 7u;
+    render_tick = render_tick + 1u;                       // v0.22
     const int* value = now->values;
     unsigned count = 0;
     const int* more = op1f_more_of_voice(now, &count);
@@ -154,6 +298,7 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
         b.vol[l] = v4 ? il_clamp(more[vi(l, V_VOL)], 0, 73) : 49;
         b.tune[l] = v4 ? il_clamp(more[vi(l, V_TUNE)], -1200, 1200) : 0;
     }
+    const int own2 = b.layer[1].frames != 0;              // v0.21: KEYS only with a layer 2 of its own
     if (b.layer[1].frames == 0)                           // layer 2 without a drop of its own: osc 2 plays the same wavesample
         il_copy(&b.layer[1], &b.layer[0], sizeof b.layer[0]);   // (v0.10: its loop, crossfade and PLAY MODE too; its own VOLUME, TUNE)
     for (u32 l = 0; l < (u32)LAYERS; ++l)                 // TRIG: from start to end, the loop left aside
@@ -170,7 +315,39 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
             v->pan[0] = p; place_owner[slot][p] = v; pan_next[slot] = (p + 1u) & 7u;
         }
         il_begin(v, quiet[slot] ? 1 : 0, il_start_of(&b.layer[0]), il_start_of(&b.layer[1]));
+        heard_track(v, slot, now->step, 1); v->keys[1] = 0;   // v0.21 KEYS: the note's place, latched (v0.22: the note heard)
+        vel_latch(v, more, count, now->velocity);         // v0.23 VEL: at the note's start only
         v->dir[0] = il_dir_of(&b.layer[0]); v->dir[1] = il_dir_of(&b.layer[1]);
+    }
+    else if (v->sounding) heard_track(v, slot, now->step, 0);   // v0.22: looked at again once the glide is over
+    if ((now->events & (u32)OP1F_VOICE_ENDS) && v->vel[0]) v->vel[0] |= 0x100u;   // v0.24: the key let go (after a begin in the
+                                                          // same block: a note shorter than a block, let go at once)
+    if (now->events & (u32)(OP1F_VOICE_ENDS | OP1F_VOICE_FRESH) && !((now->events & (u32)OP1F_VOICE_BEGINS) && !(now->events & (u32)OP1F_VOICE_ENDS)))
+        { lit_note[slot][now->voice & 7u] = 0; lit_vel[slot][now->voice & 7u] = 0; }   // v0.22: the page's lit keys (a key let go, a voice handed over); v0.23 its velocity
+    else if (now->events & (u32)OP1F_VOICE_BEGINS) { lit_note[slot][now->voice & 7u] = (u8)v->keys[0]; lit_vel[slot][now->voice & 7u] = (u8)v->vel[0]; }
+    else if (lit_note[slot][now->voice & 7u] && (u8)v->keys[0] != lit_note[slot][now->voice & 7u]) lit_note[slot][now->voice & 7u] = (u8)v->keys[0];
+    b.kcut[0] = b.kcut[1] = b.kmcut = 0; b.oct[0] = b.oct[1] = 0;   // v0.21 KEYS (off: v0.20 to the bit)
+    if (own2 && count > (u32)M_KMOD && more[M_KEYS]) {
+        if (!v->keys[0]) v->keys[0] = (il_u32)il_note_of(now->step) + 1u;   // a voice handed over mid-note
+        il_keys_of(v, (int)v->keys[0] - 1, more[M_SPLIT], more[M_XFADE], more[M_XOFF], more[M_KMOD]);
+        b.kcut[0] = 32768 - (int)v->keys[2]; b.kcut[1] = 32768 - (int)v->keys[3]; b.kmcut = 32768 - (int)v->keys[4];
+        b.oct[0] = il_clamp(more[M_OCT1], -OCT_MOST, OCT_MOST); b.oct[1] = il_clamp(more[M_OCT2], -OCT_MOST, OCT_MOST);
+    }
+    if (v->vel[0]) {                                      // v0.23 VEL: what the note's start worked out (all off: v0.22 to the bit)
+        if ((v->vel[0] & 0x100u) && count >= (u32)MORES) {   // v0.24: key let go: each page's return moves on by its time
+            const il_u32 p3 = v->vel[3];
+            v->vel[3] = ret_step(p3 & 0xffffu, more[vm(KP_MIX, VF_RET)]) | (ret_step(p3 >> 16, more[vm(KP_DET, VF_RET)]) << 16);
+            v->vel[4] = ret_step(v->vel[4], more[vm(KP_MOD, VF_RET)]);
+        }
+        if (own2 && v->vel[1]) {                          // vel mix, times keymap's weights (as keymap: layer 2 of its own only)
+            const il_u32 s = vel_share(v), w[2] = {(il_u32)il_qsin(65536u - s), (il_u32)il_qsin(s)};
+            for (u32 l = 0; l < 2u; ++l) b.kcut[l] = 32768 - (int)(((u32)(32768 - b.kcut[l]) * w[l]) >> 15);
+        }
+        if (v->vel[2]) {
+            const int od = vel_off(v, 0u), oo = vel_off(v, 1u);
+            if (od) b.detune = il_clamp(b.detune + od, 0, 99);              // vel det: OSC2 DETUNE
+            if (oo) b.mod_amt = il_clamp(b.mod_amt + oo, 0, MOD_MOST);      // vel mod: the modulation's amount
+        }
     }
     il_render(v, &b, out, FRAMES);
     {   // v0.15 (Krikor): OUTPUT, 0..+24 dB after the coupling capacitor, held at full scale (a hard limit, no soft knee)
@@ -219,7 +396,7 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
 
 // ---------------------------------------------------------------- the page's shared words (input -> frame)
 static volatile u32 shown_where = 8, shown_how;
-enum { VIEW_NONE = 0, VIEW_LOOP = 1, VIEW_EDIT = 2, VIEW_INPUT = 3 };
+enum { VIEW_NONE = 0, VIEW_LOOP = 1, VIEW_EDIT = 2, VIEW_INPUT = 3, VIEW_KEYS = 4 };   // v0.21: KEYS (EDIT, then a red click)
 static u32 field_of(u32 view, u32 knob) { return view == (u32)VIEW_EDIT ? ((knob & 1u) ? (u32)F_END : (u32)F_START) : ((knob & 1u) ? (u32)F_LEND : (u32)F_LSTART); }
 static volatile int loop_view;                            // the view up: none, LOOP (red click), EDIT (shift + red click), INPUT (shift + blue click: DRIVE)
 static volatile int turned[4], turned_fine[4];            // LOOP / EDIT: knob turns, without and with shift
@@ -230,6 +407,11 @@ static volatile u32 tune_fine;                            // v0.11: shift + ochr
 static volatile u32 out_edit = 1;                         // v0.15: the main view's red knob sets OUTPUT (v0.17: the start; a red click: LAYER MIX)
 static volatile int turned_out;
 static int turned_out_used;
+static volatile u32 keys_flip, kmod_clicks;                // v0.21: KEYS: blue clicks (on / off), grey clicks (the modulation)
+static u32 keys_flip_used, kmod_clicks_used;
+static volatile u32 kpage;                                // v0.23: the VEL/KEYS page shown (KP_), shift + blue click: the next
+static volatile u32 vel_flip[KPAGES];                     // v0.23: blue clicks on each vel page (on / off); keymap's: keys_flip
+static u32 vel_flip_used[KPAGES];
 static volatile u32 mod_clicks;                           // v0.18: INPUT: shift + red clicks (the modulation's type)
 static u32 mod_clicks_used;
 static volatile u32 fade_edit;                            // v0.10: LOOP: the loop starts' knobs (blue, grey) set the fades (v0.11: shift + red click)
@@ -307,15 +489,25 @@ extern "C" int illusions_input(const Op1fInput* e) {
         if (e->key == (u32)CLICK_RED) {                                // v0.11 (Krikor): a red click goes main -> EDIT -> LOOP -> main;
             // v0.17 (Krikor): the two swapped: shift + red click goes main -> EDIT -> LOOP -> main; a red click: in main OUTPUT /
             // LAYER MIX on the red knob (OUTPUT first), in LOOP the fades / the loop starts (in EDIT: nothing)
-            if (!shifted) { if (loop_view == VIEW_LOOP) fade_edit = fade_edit ? 0u : 1u; else if (loop_view == VIEW_NONE) out_edit = out_edit ? 0u : 1u; }
+            if (!shifted) {
+                if (loop_view == VIEW_LOOP) fade_edit = fade_edit ? 0u : 1u; else if (loop_view == VIEW_NONE) out_edit = out_edit ? 0u : 1u;
+                else if (loop_view == VIEW_EDIT) { loop_view = VIEW_KEYS; zoom_knob = 4; }   // v0.21: EDIT -> KEYS -> EDIT
+                else if (loop_view == VIEW_KEYS) { loop_view = VIEW_EDIT; zoom_knob = 4; }
+            }
             else if (loop_view == VIEW_INPUT) mod_clicks = mod_clicks + 1u;   // v0.18: INPUT: the modulation's type
-            else { loop_view = loop_view == VIEW_EDIT ? VIEW_LOOP : loop_view == VIEW_LOOP ? VIEW_NONE : VIEW_EDIT; zoom_knob = 4; fade_edit = 0u; }
+            else { loop_view = loop_view == VIEW_EDIT || loop_view == VIEW_KEYS ? VIEW_LOOP : loop_view == VIEW_LOOP ? VIEW_NONE : VIEW_EDIT; zoom_knob = 4; fade_edit = 0u; }   // v0.21: KEYS as EDIT
         }
         else if (e->key == (u32)CLICK_BLUE && loop_view == VIEW_INPUT) loop_view = VIEW_NONE;          // DRIVE: a blue click closes it
         else if (e->key == (u32)CLICK_BLUE && shifted && loop_view == VIEW_NONE) loop_view = VIEW_INPUT;   // shift + blue click: DRIVE
+        else if (e->key == (u32)CLICK_BLUE && shifted && loop_view == VIEW_KEYS) kpage = (kpage + 1u) & 3u;   // v0.23: the next page
         else if (e->key == (u32)CLICK_GREY && shifted && loop_view == VIEW_NONE) erase_clicks = erase_clicks + 1u;   // v0.4: erase
         else if (e->key == (u32)CLICK_OCHRE && shifted && loop_view == VIEW_NONE) tune_fine = tune_fine ? 0u : 1u;   // v0.11: TUNE fine / coarse
         else if (shifted) return 0;
+        else if (loop_view == VIEW_KEYS && e->key == (u32)CLICK_BLUE) {                               // v0.21: keys on / off
+            const u32 pg = kpage & 3u;                                                                 // v0.23: the page shown's
+            if (pg == (u32)KP_KEYS) keys_flip = keys_flip + 1u; else vel_flip[pg] = vel_flip[pg] + 1u;
+        }
+        else if (loop_view == VIEW_KEYS && e->key == (u32)CLICK_GREY && (kpage & 3u) == (u32)KP_KEYS) kmod_clicks = kmod_clicks + 1u; // v0.21: the modulation (keymap only)
         else if (loop_view == VIEW_LOOP && e->key == (u32)CLICK_BLUE) loop_flip[0] = loop_flip[0] + 1u;
         else if (loop_view == VIEW_LOOP && e->key == (u32)CLICK_GREY) loop_flip[1] = loop_flip[1] + 1u;
         else if (loop_view == VIEW_NONE && e->key == (u32)CLICK_GREY) drop_target = drop_target ? 0u : 1u;   // the drop layer
@@ -397,7 +589,7 @@ static void finish_import(void) {
     Have h; il_copy(&h, &job.to, sizeof h);
     if (job.own) {                                        // a drop here: a new id, the layer's file, the sound told
         u32 id;
-        do { seed = seed * 1664525u + 1013904223u + frame_count; id = (seed >> 16) & 0xffffu; } while (id == 0);
+        do { seed = seed * 1664525u + 1013904223u + frame_count; id = (seed >> 16) & 0xffffu; } while (id == 0 || id >= (u32)IL_PRESET_ID_LOW);   // v0.20: 0xffc0.. are the factory layers'
         char name[12]; file_name(name, id);
         const int wrote = op1f_write(&op1f_card_illusions, FOLDER, name, r, (u32)HEAD + job.out);
         if (wrote != (int)((u32)HEAD + job.out)) op1f_log(2, LOG_FILE, __LINE__, "illusions: layer %u of synth %u not kept as a file (%d)", job.layer + 1u, job.slot + 1u, wrote);
@@ -413,12 +605,22 @@ static void finish_import(void) {
     say("");
 }
 
+// v0.20: a factory layer (illusions_presets.h) by its id, or 0.
+static const IlPresetFile* preset_file(u32 id) {
+    if (id < (u32)IL_PRESET_ID_LOW) return 0;
+    for (u32 i = 0; i < (u32)IL_PRESET_FILE_COUNT; ++i) if (IL_PRESET_FILE[i].id == id && IL_PRESET_FILE[i].bytes) return &IL_PRESET_FILE[i];
+    return 0;
+}
+
 static void step_job(void) {
     if (job.kind == JOB_LOAD) {
         u8* r = region(job.slot, job.layer);
         char name[12]; file_name(name, job.id);
         const u32 room = (u32)REGION - job.off, ask = room < (u32)OP1F_READ_PART_FRAME ? room : (u32)OP1F_READ_PART_FRAME;
-        const int got = op1f_read_part(&op1f_card_illusions, FOLDER, name, job.off, r + job.off, ask);
+        const IlPresetFile* pf = preset_file(job.id);     // v0.20: a factory layer: from the pack, no file
+        int got;
+        if (pf) { const u32 left = job.off < pf->bytes ? pf->bytes - job.off : 0u, n = left < ask ? left : ask; il_copy(r + job.off, pf->data + job.off, (n + 3u) & ~3u); got = (int)n; }   // the table padded to whole words
+        else got = op1f_read_part(&op1f_card_illusions, FOLDER, name, job.off, r + job.off, ask);
         if (got == OP1F_NOT_NOW) return;                  // the frame's allowance: next frame
         if (got > 0) { job.off += (u32)got; if ((u32)got == ask && job.off < (u32)REGION) return; }
         const u32 at = job.slot * 2u + job.layer;
@@ -530,8 +732,10 @@ static const unsigned WAVE_OFF = OP1F_COLOUR(0x5a, 0x62, 0x68);   // v0.4: the w
 // v0.16 (Krikor, after his test.png): panes of 66 rows (y 2-67, 71-136; layer 1 alone 2-136), "2 drop here" under it at
 // y 141; values in a band y 160-180 at the biggest size (3, 2 or 1 times the font) at which all four fit their columns,
 // names at y 188; the columns spread to the sides of the building (box x 152-327)
-enum { WAVE_X = 16, WAVE_W = 448, WAVE_H = 66, WAVE1_Y = 2, WAVE2_Y = 71, VALUE_Y = 160, NAME_Y = 188, VALUE_W_MOST = 72 };
-enum { WAVE_TALL = 135, STRIP2_Y = 141 };                  // v0.10: layer 1 alone (layer 2 has no sample of its own); "2 drop here" flat under it
+enum { WAVE_X = 16, WAVE_W = 448, WAVE_H = 61, WAVE1_Y = 2, WAVE2_Y = 66, VALUE_Y = 160, NAME_Y = 188, VALUE_W_MOST = 72 };
+enum { WAVE_TALL = 125, KEYS_Y = 130, KB_X = WAVE_X + 28 };   // v0.22 (Krikor): the keyboard centred under the panes (392 of 448)
+   // v0.28 (Krikor): the keyboard on every main page (dimmed without layer 2), layer 2's "2" ("drop") left of it
+   // v0.21 (Krikor): panes of 61 rows (y 2-62, 66-126; layer 1 alone 2-126), the KEYS strip at y 130-140                  // v0.10: layer 1 alone (layer 2 has no sample of its own); "2 drop here" flat under it
 static const int MIDDLES[4] = {38, 113, 367, 442};        // v0.16: spread to the sides (the building in the middle)
 static u8 view_lo[2][WAVE_W], view_hi[2][WAVE_W];        // the shown sound's layers, a column each
 static u32 view_key[2], view_done[2];                      // what the columns were made from; how many are made
@@ -542,7 +746,7 @@ static u32 view_key[2], view_done[2];                      // what the columns w
 // part was or is, the scene is put back first (the background, the screens, the moving people, the glow, the crystal,
 // composed in a strip of memory and laid down with op1f_paint_block), then the part is painted again. The waves,
 // markers, values and texts are v0.13's own drawing.
-enum { IT_PANE0 = 0, IT_TEXT0, IT_PANE1, IT_TEXT1, IT_VALUE, IT_NAME = IT_VALUE + 4, IT_HELP = IT_NAME + 4, IT_STATUS, IT_COUNT };
+enum { IT_PANE0 = 0, IT_TEXT0, IT_PANE1, IT_TEXT1, IT_VALUE, IT_NAME = IT_VALUE + 4, IT_HELP = IT_NAME + 4, IT_STATUS, IT_KEYS, IT_TABS, IT_COUNT };   // v0.23: IT_TABS, the VEL/KEYS pages' heading   // v0.21: IT_KEYS, the strip
 enum { HELP_Y = 215 };                                     // v0.14 (Krikor): the help line on a dark band at the bottom
 struct PgRec { u32 hash; int x0, y0, x1, y1; };            // a part: its check word and the rectangle it covers (x1, y1 past)
 static PgRec pg_now[IT_COUNT];
@@ -576,6 +780,12 @@ static int pg_on() { return pg_mode && ((pg_paint >> pg_item) & 1u); }
 static const unsigned INK = OP1F_COLOUR(0x16, 0x16, 0x16), SLAB = OP1F_COLOUR(180, 181, 183), CONCRETE = OP1F_COLOUR(200, 196, 220), MASS_INK = OP1F_COLOUR(104, 100, 128);   // v0.19 (Krikor, C3): a grey slab, the wave in the building's tones
 static const unsigned OFF_FILL = OP1F_COLOUR(190, 188, 202), OFF_INK = OP1F_COLOUR(142, 140, 156), HOT_FILL = OP1F_COLOUR(0xe5, 0x28, 0x17);   // v0.16 (Krikor): past full scale in the red knob's red
 static const unsigned SHADE = OP1F_COLOUR(0xd8, 0xd9, 0xdc), DIM_INK = OP1F_COLOUR(0x8c, 0x8c, 0x8c);
+// v0.21 (Krikor): KEYS: zone 1's keys light lilac, zone 2's deeper; the layer numbers in their zone's colour (2 lighter to read)
+// v0.22 (Krikor): layer 2's wave in the darker lilac of its keyboard zone (layer 1 as before); outside start..end paler
+static const unsigned L2_FILL = OP1F_COLOUR(106, 101, 156), L2_INK = OP1F_COLOUR(52, 48, 86), L2_OFF_FILL = OP1F_COLOUR(164, 160, 196), L2_OFF_INK = OP1F_COLOUR(118, 114, 150);
+static u32 pane_l2;                                       // v0.22: the pane being drawn is layer 2's
+static const unsigned ZONE1_TEXT = OP1F_COLOUR(222, 214, 238), ZONE2_TEXT = OP1F_COLOUR(156, 149, 213);
+static u32 keys_on_shown;                                   // v0.21: keys on for the sound shown (and a layer 2 of its own)
 // v0.16: the buffer holds 68 rows (a pane of the two-pane layout); layer 1's tall pane (135 rows) is drawn in two bands,
 // its drawing run once a band (each column's mass is kept whole, so the outline and hatching meet across the seam)
 enum { PANE_ROWS = 68, PANE_MOST = 448 * PANE_ROWS };
@@ -591,7 +801,7 @@ static void pane_fill(int x, int y, int w, int h, unsigned colour) {
     if (m >= 5u && m <= 7u) {                              // the wave's mass (T_MASS..T_HOT): its columns kept for pane_end
         const int y0 = y < pf_y ? pf_y : y, y1 = y + h > pf_y + pf_h ? pf_y + pf_h : y + h;   // v0.16: the whole column
         if (w == 1) pane_mark(x, y0, y1 - y0, m - 5u);
-        else m = m == 5u ? CONCRETE : m == 6u ? OFF_FILL : HOT_FILL;   // (none so wide: plain)
+        else m = m == 5u ? (pane_l2 ? L2_FILL : CONCRETE) : m == 6u ? (pane_l2 ? L2_OFF_FILL : OFF_FILL) : HOT_FILL;   // (none so wide: plain)
     }
     const unsigned short c = (unsigned short)m;
     if (x < pn_x) { w -= pn_x - x; x = pn_x; }
@@ -739,6 +949,18 @@ static void time_text(char* t, u32 us) {
         const u32 r = cs - 100u * w, d = div10(r); t[n++] = (char)('0' + d); t[n++] = (char)('0' + (r - 10u * d)); t[n++] = 's'; t[n] = 0; return; }
     const u32 ds = il_udiv(us + 50000u, 100000u), w = div10(ds); n = put_int(t, (int)w); t[n++] = '.'; t[n++] = (char)('0' + (ds - 10u * w)); t[n++] = 's'; t[n] = 0;
 }
+// v0.24: a return time in 4 characters at most (the values' 3x size): "off", "10ms".."95ms", ".10s"..".99s", "1.0s".."9.5s"
+// (95107.6 / IL_RET_INC ms: 128 frames at 88.2 kHz a block)
+static void ret_text(char* t, int r) {
+    r = il_clamp(r, 0, 127);
+    if (!r) { t[0] = 'o'; t[1] = 'f'; t[2] = 'f'; t[3] = 0; return; }
+    const u32 us = il_udiv(95107600u, (u32)IL_RET_INC[r]);
+    if (us < 99500u) { const u32 n = put_int(t, (int)il_udiv(us + 500u, 1000u)); t[n] = 'm'; t[n + 1u] = 's'; t[n + 2u] = 0; return; }
+    if (us < 995000u) { const u32 cs = il_udiv(us + 5000u, 10000u), d = div10(cs);
+        t[0] = '.'; t[1] = (char)('0' + d); t[2] = (char)('0' + (cs - 10u * d)); t[3] = 's'; t[4] = 0; return; }
+    const u32 ds = il_udiv(us + 50000u, 100000u), w = div10(ds);
+    t[0] = (char)('0' + w); t[1] = '.'; t[2] = (char)('0' + (ds - 10u * w)); t[3] = 's'; t[4] = 0;
+}
 static void pos_text(char* t, u32 p) { put_int(t, (int)p); }   // in samples (the zoom)
 // a LOOP / EDIT value: the point held to the layer (an end: the frame after the last played, so the end of a whole
 // layer reads as its length); a layer 2 without its sample takes layer 1's frames and rate
@@ -812,11 +1034,14 @@ static void pane_begin(int x, int y, int w, int h) {      // the slab and its do
 }
 static void pane_end(void* canvas) {                       // the mass outlined and hatched, laid down; outline, shadow, texts
     const int w = pn_w, h = pn_h;
-    static const unsigned short FILL[3] = {(unsigned short)CONCRETE, (unsigned short)OFF_FILL, (unsigned short)HOT_FILL};
+    static const unsigned short FILL1[3] = {(unsigned short)CONCRETE, (unsigned short)OFF_FILL, (unsigned short)HOT_FILL};
+    static const unsigned short FILL2[3] = {(unsigned short)L2_FILL, (unsigned short)L2_OFF_FILL, (unsigned short)HOT_FILL};   // v0.22
+    const unsigned short* FILL = pane_l2 ? FILL2 : FILL1;
+    const unsigned mass_ink = pane_l2 ? L2_INK : MASS_INK, off_ink = pane_l2 ? L2_OFF_INK : OFF_INK;
     for (int c = 0; c < w; ++c) {                          // each column of the mass: outline where its neighbours do not
         const int t = col_t[c], b = col_b[c];              // reach, hatching inside on (x + y) a multiple of 3
         if (t >= b) continue;
-        const unsigned m = col_m[c], ink = m == 1u ? OFF_INK : MASS_INK, fill = FILL[m];   // v0.19: the mass's own ink
+        const unsigned m = col_m[c], ink = m == 1u ? off_ink : mass_ink, fill = FILL[m];   // v0.19: the mass's own ink
         int et = t + 1, eb = b - 1;
         for (int s = -1; s <= 1; s += 2) {
             const int n = c + s;
@@ -846,7 +1071,7 @@ static void pane_end(void* canvas) {                       // the mass outlined 
 }
 struct PaneDraw { void* c; PaneDraw(void* canvas, int x, int y, int w, int h) : c(canvas) { pane_begin(x, y, w, h); } ~PaneDraw() { pane_end(c); } };
 static int wave_y(int mid, int half, u32 code, int g, u32* hot) {   // the screen row of an 8-bit code at the level g
-    const int y14 = il_lvl(((int)code - 128) << 7, g);
+    const int y14 = il_lvl(il_shl((int)code - 128, 7), g);
     if (y14 > 16384 || y14 < -16384) *hot = 1;
     return mid - il_clamp((y14 * half) >> 14, -half, half);
 }
@@ -873,22 +1098,36 @@ static void ramp_shade(void* canvas, int x0, int x1, int y0, int h, int rising) 
         pbox(canvas, x0 + x, y, 1, y0 + h - y, FADEC);
     }
 }
+// v0.25: a fwdbwd turn's crossfade, a tent from a to b peaking at c at half the box's height: shaded (FADEC, down to the
+// bottom) or its line (WHITE)
+static void tent(void* canvas, int a, int c, int b, int y0, int h, int shade) {
+    for (int x = a; x < b; ++x) {
+        const int w = x < c ? c - a : b - c, d = x < c ? c - x : x - c;
+        if (w <= 0) continue;
+        const int k = (int)il_udiv((u32)((w - d) * (h - 2)), (u32)(2 * w));
+        if (shade) pbox(canvas, x, y0 + h - 2 - k, 1, k + 2, FADEC); else pbox(canvas, x, y0 + h - 2 - k, 1, 1, WHITE);
+    }
+}
 static void paint_wave(void* canvas, u32 slot, u32 layer, int y0, int h, const int* m, u32 zoomed, const char* info_text, u32 info_n);
 static void paint_layer(void* canvas, u32 slot, u32 layer, int y0, int h, const int* m, u32 zoomed) {
     const u32 at = slot * 2u + layer, frames = lay_frames[at];
+    pane_l2 = layer;                                     // v0.22: layer 2's wave in its own lilac
     item(IT_PANE0 + 2u * layer);                         // v0.14: the pane, its wave and markers; its texts apart
     pmark(WAVE_X, y0, WAVE_W, h);                        // the scene darkened (v0.13: a dark box)
     item(IT_TEXT0 + 2u * layer);
     char t[40];
     const int target = (drop_target & 1u) == layer;          // v0.16: the layer the next Drop fills: "1 drop here" upright, white;
     {                                                        // the other its number alone, grey
-        static const char L1[] = "1 drop here", L2[] = "2 drop here";
-        const char* s = layer ? L2 : L1; u32 i = 0;
-        for (; s[i] && (target || i < 1u); ++i) t[i] = s[i];
-        t[i] = 0;
-        // v0.16: the other layer's number at the end of its pane away from the drop layer's label (layer 1's at its top,
-        // layer 2's at its bottom), so that the two labels never read as one
-        ptext_up(canvas, 4, target || layer ? y0 + h - 2 : y0 + 6, t, target ? WHITE : GREY);
+        (void)t;
+        // v0.28 (Krikor): the number always flat in the margin at the pane's top; the drop layer's in a box (white, or its
+        // zone's colour with keys on), dark figure; the other in grey (its zone's colour with keys on)
+        const char d[2] = {(char)('1' + layer), 0};
+        const unsigned zc = keys_on_shown ? (layer ? ZONE2_TEXT : ZONE1_TEXT) : 0u;
+        pg_outline = 0;
+        if (target) { pbox(canvas, 3, y0, 9, 9, zc ? zc : WHITE); ptext(canvas, 5, y0 + 1, d, INK, 1); }
+        else ptext(canvas, 5, y0 + 1, d, zc ? zc : GREY, 1);
+        pg_outline = 1;
+        if (target) ptext_up(canvas, 4, y0 + 34, "drop", WHITE);   // v0.28 (Krikor): "drop", upright under the box
     }
     if (!frames) {
         item(IT_PANE0 + 2u * layer);                         // v0.14: the empty slab
@@ -936,12 +1175,24 @@ static void paint_wave(void* canvas, u32 slot, u32 layer, int y0, int h, const i
     if (ls >= le) ls = le - 1u;
     const int loop_on = L.loop_end > L.loop_start;
     if (loop_on) { ls = L.loop_start; le = L.loop_end; }
-    u32 xf0 = 0, xf1 = 0;                                  // the crossfade's zone, as render takes it
+    u32 xf0 = 0, xf1 = 0, pp0 = 0, pp1 = 0;                // the crossfade's zone, as render takes it (v0.25: fwdbwd's turns)
     if (loop_on) {
         L.mode = mode_of(m[vi(layer, V_MODE)]); L.fade = (u32)il_clamp(m[M_FADE + layer], 0, 100);
         const u32 xn = il_xf_len(&L);
         if (xn) { xf0 = L.mode == (u32)IL_BWD ? ls : le - xn; xf1 = xf0 + xn; }
+        pp0 = il_pp_len(&L, 0); pp1 = il_pp_len(&L, 1);   // v0.25: fwdbwd's turns (0 in FWD / BWD)
     }
+    // v0.25: a fwdbwd turn's crossfade: the mirror's share, half at the turn (the loop's first frame ls, its last le - 1),
+    // none pp frames away on either side: drawn as a tent of half the pane's height. Its height (0: none) at frame f:
+    auto pp_k = [&](u32 f) -> int {
+        int k = 0;
+        for (u32 e = 0; e < 2u; ++e) {
+            const u32 n = e ? pp1 : pp0, c = e ? le - 1u : ls; if (!n) continue;
+            const u32 d = f > c ? f - c : c - f;
+            if (d < n) { const int kk = (int)il_udiv((n - d) * (u32)(h - 2), 2u * n); if (kk > k) k = kk; }
+        }
+        return k;
+    };
     const u32 marks[4] = {L.play_start, L.play_end - 1u, ls, le - 1u};
     const unsigned c_mark[4] = {KNOB_COLOUR[2u * layer], KNOB_COLOUR[2u * layer + 1u], LIGHT[2u * layer], LIGHT[2u * layer + 1u]};
     const int half = h / 2 - 1, mid = y0 + h / 2;
@@ -978,8 +1229,11 @@ static void paint_wave(void* canvas, u32 slot, u32 layer, int y0, int h, const i
                     pbox(canvas, WAVE_X + (int)x, yy, 1, y0 + h - yy, FADEC);
                 }
             }
+            const int pk = pp0 | pp1 ? pp_k(f) : 0;         // v0.25: a fwdbwd turn's crossfade shaded
+            if (pk) pbox(canvas, WAVE_X + (int)x, y0 + h - 2 - pk, 1, pk + 2, FADEC);
             u32 hot = 0; const int y = wave_y(mid, half, d[f * ch], g, &hot);
             pbox(canvas, WAVE_X + (int)x, y < mid ? y : mid, 1, (y < mid ? mid - y : y - mid) + 1, !in ? WAVE_OFF : hot ? HOT : WAVE);
+            if (pk) pbox(canvas, WAVE_X + (int)x, y0 + h - 2 - pk, 1, 1, WHITE);
             if (xf1 > xf0) {                               // v0.12: the crossfade's ramps over the wave
                 const u32 n = xf1 - xf0, back = xf0 == ls, s0 = back ? le : ls - n;
                 const u32 a = f >= xf0 && f < xf1 ? xf0 : (f >= s0 && f < s0 + n ? s0 : 0xffffffffu);
@@ -1007,6 +1261,10 @@ static void paint_wave(void* canvas, u32 slot, u32 layer, int y0, int h, const i
             ramp_shade(canvas, x_of(xf0, frames), x_of(xf1, frames), y0, h, back ? 1 : 0);
             ramp_shade(canvas, x_of(s0, frames), x_of(s0 + n, frames), y0, h, back ? 0 : 1);
         }
+        for (u32 e = 0; e < 2u; ++e) {                     // v0.25: fwdbwd's turns, each a tent of half the height
+            const u32 n = e ? pp1 : pp0, c = e ? le - 1u : ls; if (!n) continue;
+            tent(canvas, x_of(c + 1u - n, frames), x_of(c, frames), x_of(c + n, frames), y0, h, 1);
+        }
     }
     const int xs = x_of(L.play_start, frames), xe = x_of(L.play_end, frames);   // v0.4: outside the start and end: the wave in grey
     if (view_key[layer] != 0)
@@ -1022,6 +1280,11 @@ static void paint_wave(void* canvas, u32 slot, u32 layer, int y0, int h, const i
         ramp(canvas, x_of(xf0, frames), x_of(xf1, frames), y0, h, back ? 1 : 0, WHITE);
         ramp(canvas, x_of(s0, frames), x_of(s0 + n, frames), y0, h, back ? 0 : 1, WHITE);
     }
+    if (loop_on)
+        for (u32 e = 0; e < 2u; ++e) {                     // v0.25: the tents' lines over the wave
+            const u32 n = e ? pp1 : pp0, c = e ? le - 1u : ls; if (!n) continue;
+            tent(canvas, x_of(c + 1u - n, frames), x_of(c, frames), x_of(c + n, frames), y0, h, 0);
+        }
     if (loop_on) {                                         // v0.14: the loop as the plugin draws it, a dimension line
         const int a = x_of(ls, frames), b = x_of(le, frames), yd = y0 + h - 5;
         for (int x = a + 4; x < b - 3; x += 3) pbox(canvas, x, yd, 1, 1, INK);
@@ -1032,13 +1295,6 @@ static void paint_wave(void* canvas, u32 slot, u32 layer, int y0, int h, const i
     tick(canvas, x_of(ls, frames), y0, h, c_mark[2], 1); tick(canvas, x_of(le, frames) - 2, y0, h, c_mark[3], 1);
     tick(canvas, xs, y0, h, c_mark[0], 0); tick(canvas, xe - 2, y0, h, c_mark[1], 0);
     if (loop_view == VIEW_LOOP && !loop_on) ptext(canvas, WAVE_X + 14, y0 + 2, "loop off", GREY, 1);
-}
-// v0.10: layer 2 without a sample of its own (it plays layer 1's); v0.16: "2 drop here" flat under layer 1's pane when
-// it is the drop layer (white), else "2" (grey)
-static void paint_strip2(void* canvas, int y0) {
-    item(IT_TEXT1);
-    const int target = (drop_target & 1u) == 1u;
-    ptext(canvas, WAVE_X, y0, target ? "2 drop here" : "2", target ? WHITE : GREY, 1);
 }
 
 // v0.16: the status line on the help band, in place of the help line while it shows (over the values and names it
@@ -1054,18 +1310,166 @@ static void val_put(u32 k, const char* t, unsigned colour, int most) {
     u32 i = 0; for (; t[i] && i < 23u; ++i) val_t[k][i] = t[i];
     val_t[k][i] = 0; val_c[k] = colour; val_most[k] = most;
 }
+// v0.21 (Krikor): the KEYS strip under layer 2: 7 octaves C1..B7 (notes 24..107), 8 px a white key, drawn in one buffer and
+// laid down in one block. Keys on: zone 1 light lilac, zone 2 deeper, the keys of the fade from one to the other; over the
+// fade a ramp rising from its start to its end, the keys under it in negative tinted olive (Krikor's choice C) under a light
+// ochre edge; the split (the fade's centre without its offset) in the blue knob's colour; "1 | 2" at the right in the zones'
+// colours. Keys off: the keys dimmed and the way in written over them. No division (il_udiv).
+static unsigned short kb_buf[392 * 11];
+static int note_x(int n) {                                  // a note's left edge in the strip (0..392)
+    if (n < 24) return 0;
+    if (n >= 108) return 392;
+    static const int SX[12] = {0, 5, 8, 13, 16, 24, 29, 32, 37, 40, 45, 48};
+    int o = 0; n -= 24; while (n >= 12) { n -= 12; ++o; }
+    return o * 56 + SX[n];
+}
+static unsigned kmix(unsigned a, unsigned b, int w) {       // 0x rrggbb colours, w 0..256 toward b
+    const int r = ((int)((a >> 16) & 255u) * (256 - w) + (int)((b >> 16) & 255u) * w) >> 8;
+    const int g = ((int)((a >> 8) & 255u) * (256 - w) + (int)((b >> 8) & 255u) * w) >> 8;
+    const int bl = ((int)(a & 255u) * (256 - w) + (int)(b & 255u) * w) >> 8;
+    return OP1F_COLOUR(r, g, bl);
+}
+static void paint_keys(void* canvas, int y, const int* m, u32 where, int can = 1) {
+    item(IT_KEYS);
+    u32 lit[4] = {0, 0, 0, 0};                              // v0.22 (Krikor): the notes being played, with keys on only: light
+    if (can && m[M_KEYS])                                  // grey on the darker zone, dark grey on the lighter, light grey black keys
+        for (u32 k = 0; k < 8u; ++k) { const u32 n = lit_note[where & 7u][k]; if (n) lit[((n - 1u) >> 5) & 3u] |= 1u << ((n - 1u) & 31u); }
+    const u32 lsig = lit[0] * 0x9e3779b1u ^ lit[1] * 0x85ebca6bu ^ lit[2] * 0xc2b2ae35u ^ lit[3] * 0x27d4eb2fu;
+    const int on = can && m[M_KEYS] != 0, split = il_clamp(m[M_SPLIT], 0, 127), xf = il_clamp(m[M_XFADE], 0, XFADE_MOST), off = il_clamp(m[M_XOFF], -XOFF_MOST, XOFF_MOST);
+    const int lo = split + off - (xf >> 1), hi = lo + xf;
+    const u32 sig = 0x6b657973u ^ ((u32)on << 30) ^ ((u32)split << 20) ^ ((u32)xf << 12) ^ ((u32)(off + 32) << 4);
+    pg_take(KB_X, y, 392, 11, sig ^ lsig, 0x6b627566u ^ (lit[0] | lit[1] | lit[2] | lit[3] ? 0x100000u : 0u));
+    if (pg_on()) {
+        static const int WHITE_OF[7] = {0, 2, 4, 5, 7, 9, 11};
+        const unsigned Z1 = 0xded6eeu, Z2 = 0x6a659cu;
+        for (int i = 0; i < 392 * 11; ++i) kb_buf[i] = 0;
+        for (int o = 0, i = 0; o < 7; ++o)
+            for (int k = 0; k < 7; ++k, ++i) {
+                const int n = 24 + 12 * o + WHITE_OF[k];
+                unsigned c = OP1F_COLOUR(0x55, 0x55, 0x5c);
+                if (on) {                                   // zone 1, zone 2, or the fade's place (straight, for the eye)
+                    int w = 0;
+                    if (xf == 0) w = n >= split + off ? 256 : 0;
+                    else if (n >= hi) w = 256;
+                    else if (n > lo) w = (int)il_udiv((u32)(n - lo) << 8, (u32)xf);
+                    c = kmix(Z1, Z2, w);
+                }
+                if ((lit[n >> 5] >> (n & 31)) & 1u) {          // v0.22: played: the zone's colour light or dark (its green, x 2)
+                    c = ((c >> 5) & 63u) >= 40u ? OP1F_COLOUR(0x3c, 0x3c, 0x42) : OP1F_COLOUR(0xd4, 0xd4, 0xd8);
+                }
+                for (int r = 0; r < 11; ++r) for (int x = 0; x < 7; ++x) kb_buf[r * 392 + 8 * i + x] = (unsigned short)c;
+                if (n == 60) kb_buf[9 * 392 + 8 * i + 3] = (unsigned short)(on ? INK : DARK);   // middle C
+            }
+        for (int i = 0; i < 48; ++i) {                      // the black keys, over the white ones (none after e and b)
+            int k = i, ko = 0; while (k >= 7) { k -= 7; ++ko; }
+            if (k == 2 || k == 6) continue;
+            static const int BLACK_OF[7] = {1, 3, 0, 6, 8, 10, 0};   // the black key after white key k (none after e and b)
+            const int n = 24 + 12 * ko + BLACK_OF[k];
+            const int lt = (lit[n >> 5] >> (n & 31)) & 1;     // v0.22: played
+            for (int r = 0; r < 6; ++r) for (int x = 0; x < 5; ++x) kb_buf[r * 392 + 8 * i + 5 + x] = (unsigned short)(lt ? OP1F_COLOUR(0xd4, 0xd4, 0xd8) : on ? INK : OP1F_COLOUR(0x2a, 0x2a, 0x2e));
+        }
+        if (on && xf) {                                     // the ramp
+            const int xa = note_x(lo), xb = note_x(hi);
+            for (int x = xa; x < xb; ++x) {
+                const int h = 1 + (int)il_udiv((u32)(10 * (x - xa) + ((xb - xa) >> 1)), (u32)(xb - xa));
+                for (int r = 11 - h; r < 11; ++r) {
+                    unsigned short* d = &kb_buf[r * 392 + x];
+                    if (r == 11 - h) { *d = (unsigned short)OP1F_COLOUR(0xd8, 0xb8, 0x68); continue; }   // its edge, light ochre
+                    const int R = 255 - ((*d >> 11) << 3), G = 255 - (((*d >> 5) & 63) << 2), B = 255 - ((*d & 31) << 3);
+                    *d = (unsigned short)OP1F_COLOUR((R * 3 + 74) >> 2, (G * 3 + 81) >> 2, (B * 3 + 24) >> 2);   // negative, tinted olive
+                }
+            }
+        }
+        op1f_paint_block(canvas, KB_X, y, 392, 11, kb_buf, 392, 1);
+    }
+    if (on) {
+        pbox(canvas, KB_X + note_x(split) - 1, y - 1, 2, 13, KNOB_COLOUR[0]);   // the split
+    } else {
+        static const char HINT[] = "key/vel map: shift+red click, then red click";
+        const int w = 6 * (int)(sizeof HINT - 1) - 1, x = KB_X + 196 - (w >> 1);
+        pbox(canvas, x - 4, y, w + 8, 11, EDGE);
+        pg_outline = 0; ptext(canvas, x, y + 2, HINT, WHITE, 1); ptext(canvas, KB_X + 396, y + 2, "off", GREY, 1); pg_outline = 1;
+    }
+}
+// v0.23 (Krikor) VEL: on a vel page the strip is the velocity axis, 0..127 left to right, 3 px a velocity (x 4..387 of the
+// 392). vel mix: each velocity in the colour of the layer it plays (zone 1 light lilac, zone 2 deeper, between them the
+// blend); vel det / vel mod: light where the amount is 0, deeper where it is whole. Over the fade the ramp as keymap's (its height: layer 2's share; the curve for det / mod). The split in the blue knob's
+// colour; ticks every 16; with the page on, each held note's velocity lit as keymap's keys. Page off: dimmed, "off".
+static void paint_vel(void* canvas, int y, const int* m, u32 where, u32 pg) {
+    item(IT_KEYS);
+    const int on = m[vm(pg, VF_ON)] != 0, split = il_clamp(m[vm(pg, VF_SPLIT)], 0, 127), xf = il_clamp(m[vm(pg, VF_XFADE)], 0, VXF_MOST);
+    const int grey = il_clamp(m[vm(pg, VF_GREY)], -VMOD_MOST, VMOD_MOST);
+    const int rev = pg == (u32)KP_MIX && grey != 0;
+    u32 lit[4] = {0, 0, 0, 0};
+    if (on) for (u32 k = 0; k < 8u; ++k) { const u32 n = lit_vel[where & 7u][k]; if (n) lit[((n - 1u) >> 5) & 3u] |= 1u << ((n - 1u) & 31u); }
+    const u32 lsig = lit[0] * 0x9e3779b1u ^ lit[1] * 0x85ebca6bu ^ lit[2] * 0xc2b2ae35u ^ lit[3] * 0x27d4eb2fu;
+    const u32 sig = 0x76656c00u ^ (pg << 28) ^ ((u32)on << 27) ^ ((u32)split << 19) ^ ((u32)xf << 11) ^ ((u32)(rev ? 1 : 0) << 10);
+    pg_take(KB_X, y, 392, 11, sig ^ lsig, 0x76627566u ^ (lit[0] | lit[1] | lit[2] | lit[3] ? 0x100000u : 0u));
+    if (pg_on()) {
+        const unsigned Z1 = 0xded6eeu, Z2 = 0x6a659cu;
+        for (int i = 0; i < 392 * 11; ++i) kb_buf[i] = 0;
+        for (int vel = 0; vel < 128; ++vel) {
+            const il_u32 t = il_vel_t(vel, split, xf);
+            const int share = (int)(rev ? 65536u - t : t);    // layer 2's share (vel mix), the curve (det / mod)
+            unsigned c = on ? kmix(Z1, Z2, share >> 8) : OP1F_COLOUR(0x55, 0x55, 0x5c);
+            if ((lit[vel >> 5] >> (vel & 31)) & 1u) c = ((c >> 5) & 63u) >= 40u ? OP1F_COLOUR(0x3c, 0x3c, 0x42) : OP1F_COLOUR(0xd4, 0xd4, 0xd8);
+            const int x0 = 4 + 3 * vel;
+            for (int r = 0; r < 11; ++r) for (int x = 0; x < 3; ++x) kb_buf[r * 392 + x0 + x] = (unsigned short)c;
+            if ((vel & 15) == 0 || vel == 127) { kb_buf[9 * 392 + x0 + 1] = kb_buf[10 * 392 + x0 + 1] = (unsigned short)(on ? INK : DARK); }   // the ticks
+            if (on && t > 0u && t < 65536u) {                // the ramp, over the fade(s)
+                const int h = 1 + ((10 * share + 32768) >> 16);
+                for (int x = 0; x < 3; ++x)
+                    for (int r = 11 - h; r < 11; ++r) {
+                        unsigned short* d = &kb_buf[r * 392 + x0 + x];
+                        if (r == 11 - h) { *d = (unsigned short)OP1F_COLOUR(0xd8, 0xb8, 0x68); continue; }
+                        const int R = 255 - ((*d >> 11) << 3), G = 255 - (((*d >> 5) & 63) << 2), B = 255 - ((*d & 31) << 3);
+                        *d = (unsigned short)OP1F_COLOUR((R * 3 + 74) >> 2, (G * 3 + 81) >> 2, (B * 3 + 24) >> 2);
+                    }
+            }
+        }
+        op1f_paint_block(canvas, KB_X, y, 392, 11, kb_buf, 392, 1);
+    }
+    if (on) pbox(canvas, KB_X + 4 + 3 * split, y - 1, 2, 13, KNOB_COLOUR[0]);   // the split
+    else { pg_outline = 0; ptext(canvas, KB_X + 396, y + 2, "off", GREY, 1); pg_outline = 1; }
+}
+// v0.23: the pages' heading in the free rows under the strip, at the left (KEYS view only): the page shown underlined in
+// white, each page's name light lilac when on, dim grey when off
+static void paint_tabs(void* canvas, const int* m) {
+    item(IT_TABS);
+    if (loop_view != VIEW_KEYS) return;
+    static const char TAB[KPAGES][5] = {"keys", "mix", "det", "mod"};
+    const u32 pg = kpage & 3u;
+    int x = WAVE_X;
+    for (u32 p = 0; p < (u32)KPAGES; ++p) {
+        const int on = p == (u32)KP_KEYS ? m[M_KEYS] != 0 : m[vm(p, VF_ON)] != 0;
+        int n = 0; while (TAB[p][n]) ++n;
+        const int w = 6 * n - 1;
+        ptext(canvas, x, KEYS_Y + 14, TAB[p], on ? ZONE1_TEXT : OP1F_COLOUR(0x6a, 0x6a, 0x72), 1);
+        if (p == pg) pbox(canvas, x, KEYS_Y + 22, w, 1, WHITE);
+        x += w + 9;
+    }
+}
 static void paint(void* canvas, u32 where, u32 how, u32 shift) {
     int v[PARAMS], m[MORES];
     for (u32 i = 0; i < (u32)PARAMS; ++i) if (op1f_param_heard(&op1f_card_illusions, ASK_ENGINE, where, i, &v[i]) != 0) v[i] = 0;
     for (u32 i = 0; i < (u32)MORES; ++i) if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, i, &m[i]) != 0) m[i] = 0;
     const u32 z = (loop_view == VIEW_LOOP || loop_view == VIEW_EDIT) && shift ? zoom_knob : 4u;     // shift held in LOOP / EDIT: the point last turned, zoomed
+    keys_on_shown = lay_frames[where * 2u + 1u] != 0u && m[M_KEYS] != 0;   // v0.21
+    const u32 pg = loop_view == VIEW_KEYS ? kpage & 3u : (u32)KP_KEYS;   // v0.23: the VEL/KEYS page shown (keymap outside the view)
     if (lay_frames[where * 2u + 1u] == 0u) {                 // v0.10: layer 2 plays layer 1's sample: layer 1 taller, layer 2 a line
         paint_layer(canvas, where, 0, WAVE1_Y, WAVE_TALL, m, z < 4u && (z >> 1) == 0u ? z : 4u);
-        paint_strip2(canvas, STRIP2_Y);
+        if (pg == (u32)KP_DET || pg == (u32)KP_MOD) paint_vel(canvas, KEYS_Y, m, where, pg);   // v0.23: det / mod work without layer 2
+        else paint_keys(canvas, KEYS_Y, m, where, 0);        // v0.28 (Krikor): the keyboard always there, dimmed without layer 2
+        { item(IT_TEXT1); const int tg = (drop_target & 1u) == 1u; pg_outline = 0;   // layer 2's number left of the keyboard
+          if (tg) { pbox(canvas, 3, KEYS_Y + 1, 9, 9, WHITE); ptext(canvas, 5, KEYS_Y + 2, "2", INK, 1); ptext(canvas, 15, KEYS_Y + 2, "drop", WHITE, 1); } else ptext(canvas, 5, KEYS_Y + 2, "2", GREY, 1);
+          pg_outline = 1; }
     } else {
         paint_layer(canvas, where, 0, WAVE1_Y, WAVE_H, m, z < 4u && (z >> 1) == 0u ? z : 4u);
         paint_layer(canvas, where, 1, WAVE2_Y, WAVE_H, m, z < 4u && (z >> 1) == 1u ? z : 4u);
+        if (pg != (u32)KP_KEYS) paint_vel(canvas, KEYS_Y, m, where, pg);   // v0.23
+        else paint_keys(canvas, KEYS_Y, m, where);           // v0.21 (v0.22: where, for the lit keys)
     }
+    paint_tabs(canvas, m);                                   // v0.23
     static const char N_MAIN[4][12] = {"freq", "reso", "osc2 detune", "layer mix"}, N_SHIFT[4][12] = {"srate khz", "semi ", "volume ", "mode "};   // v0.11; v0.19 (Krikor): "srate khz", "semi", the units on the name lines
     const u32 dl = drop_target & 1u;                     // v0.4: the shift page edits the drop layer
     static const char N_LOOP[4][12] = {"loop st 1", "loop end 1", "loop st 2", "loop end 2"}, N_EDIT[4][8] = {"start 1", "end 1", "start 2", "end 2"};
@@ -1073,7 +1477,44 @@ static void paint(void* canvas, u32 where, u32 how, u32 shift) {
     for (u32 k = 0; k < 4u; ++k) {
         item(IT_VALUE + k);
         const char* name;
-        if (loop_view == VIEW_INPUT) {
+        if (loop_view == VIEW_KEYS && pg != (u32)KP_KEYS) {   // v0.23: a vel page: the page's name on the blue knob (its split)
+            static const char PNAME[KPAGES][8] = {"keys", "vel mix", "vel det", "vel mod"};
+            const int on = m[vm(pg, VF_ON)] != 0;
+            if (k == 0u) { name = PNAME[pg]; put_int(t, il_clamp(m[vm(pg, VF_SPLIT)], 0, 127)); }
+            else if (k == 1u) { name = "xfade vel"; put_int(t, il_clamp(m[vm(pg, VF_XFADE)], 0, VXF_MOST)); }
+            else if (k == 2u && pg == (u32)KP_MIX) { name = "way"; const char* w = m[vm(pg, VF_GREY)] ? "2>1" : "1>2"; u32 i = 0; for (; w[i]; ++i) t[i] = w[i]; t[i] = 0; }
+            else if (k == 2u) {
+                name = pg == (u32)KP_DET ? "detune" : "mod amt";
+                const int a = il_clamp(m[vm(pg, VF_GREY)], -VMOD_MOST, VMOD_MOST); u32 n = 0; if (a > 0) t[n++] = '+'; put_int(t + n, a);
+            } else { name = "return"; ret_text(t, m[vm(pg, VF_RET)]); }   // v0.24: the return's time
+            val_put(k, t, on ? KNOB_COLOUR[k] : GREY, 3);
+        } else if (loop_view == VIEW_KEYS) {             // v0.21: SPLIT, XFADE (shift: OFFSET), OCT 1, OCT 2
+            static const char NOTE[12][3] = {"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"};
+            static char kn[1][16];
+            const int on = m[M_KEYS] != 0, off = il_clamp(m[M_XOFF], -XOFF_MOST, XOFF_MOST);
+            if (k == 0u) {
+                name = "keys";                               // v0.23: the page's name (its value: the split)
+                int n = il_clamp(m[M_SPLIT], 0, 127), o = 0; while (n >= 12) { n -= 12; ++o; }
+                u32 j = 0; for (const char* c = NOTE[n]; *c; ++c) t[j++] = *c;
+                put_int(t + j, o - 1);                       // c4 = note 60
+            } else if (k == 1u) {
+                u32 j = 0;
+                if (shift) {                                 // OFFSET on shift + ochre
+                    for (const char* c = "offset st"; *c; ++c) kn[0][j++] = *c;
+                    u32 n = 0; if (off > 0) t[n++] = '+'; put_int(t + n, off);
+                } else {
+                    for (const char* c = "xfade st"; *c; ++c) kn[0][j++] = *c;
+                    if (off) { kn[0][j++] = ' '; if (off > 0) kn[0][j++] = '+'; j += put_int(kn[0] + j, off); }
+                    put_int(t, il_clamp(m[M_XFADE], 0, XFADE_MOST));
+                }
+                kn[0][j] = 0; name = kn[0];
+            } else {
+                const int o = il_clamp(m[k == 2u ? (u32)M_OCT1 : (u32)M_OCT2], -OCT_MOST, OCT_MOST);
+                name = k == 2u ? "oct 1" : "oct 2";
+                u32 n = 0; if (o > 0) t[n++] = '+'; put_int(t + n, o);
+            }
+            val_put(k, t, on ? KNOB_COLOUR[k] : GREY, 3);
+        } else if (loop_view == VIEW_INPUT) {
             static const char MOD_NAME[IL_MODS][8] = {"ring", "fm", "am", "sync"};   // v0.18
             name = k == 0u ? "drive" : k == 1u ? "stereo cut" : k == 2u ? "auto pan" : MOD_NAME[il_clamp(m[M_MODT], 0, IL_MODS - 1)];
             if (k == 0u) { u32 n = put_int(t, m[M_DRIVE]); t[n++] = 'd'; t[n++] = 'b'; t[n] = 0; }   // v0.19: "30db", no '+' (0..30 only: 3x always)
@@ -1088,7 +1529,8 @@ static void paint(void* canvas, u32 where, u32 how, u32 shift) {
                 const u32 l = k >> 1, at = where * 2u + l, fr = lay_frames[at] ? lay_frames[at] : lay_frames[where * 2u];
                 IlLayer L; L.frames = fr; spans_of(m, (u32)MORES, l, fr, &L);
                 L.mode = mode_of(m[vi(l, V_MODE)]); L.fade = (u32)il_clamp(m[M_FADE + l], 0, 100);
-                const u32 xn = fr ? il_xf_len(&L) : 0u, st = lay_st[lay_frames[at] ? at : where * 2u];
+                u32 xn = fr ? il_xf_len(&L) : 0u; const u32 st = lay_st[lay_frames[at] ? at : where * 2u];
+                if (fr && !xn) { const u32 a0 = il_pp_len(&L, 0), a1 = il_pp_len(&L, 1); xn = a0 > a1 ? a0 : a1; }   // v0.25: fwdbwd, the longer turn (each side)
                 static char nm[2][20]; u32 j = 0; for (const char* c = N_FADE[l]; *c; ++c) nm[l][j++] = *c;
                 nm[l][j++] = ' ';
                 if (!xn) { nm[l][j++] = 'o'; nm[l][j++] = 'f'; nm[l][j++] = 'f'; }
@@ -1153,7 +1595,25 @@ static void paint(void* canvas, u32 where, u32 how, u32 shift) {
     if (status_up) {}
     else if (loop_view == VIEW_LOOP) centred(canvas, 240, HELP_Y, fade_edit ? "loop fades  blue/grey: fade 1/2  red click: loop starts  shift+red: main"
                                                                          : "loop  blue/grey click: on/off  red click: fades  shift+red: main", GREY, 1);   // v0.17
-    else if (loop_view == VIEW_EDIT) centred(canvas, 240, HELP_Y, "edit: start, end  shift: fine, zoom  shift+red click: loop", GREY, 1);
+    else if (loop_view == VIEW_EDIT) centred(canvas, 240, HELP_Y, "edit: start, end  shift: fine, zoom  red click: keys  shift+red: loop", GREY, 1);   // v0.21
+    else if (loop_view == VIEW_KEYS && pg == (u32)KP_KEYS) {   // v0.21 (v0.23: shift+blue, the next page)
+        const int kmod = il_clamp(m[M_KMOD], 0, 2);
+        centred(canvas, 240, HELP_Y, lay_frames[where * 2u + 1u] == 0u ? "keys: drop a sample into layer 2 first  shift+blue: next page  red: edit" : !m[M_KEYS] ? "keys off  blue click: on  shift+blue: next page  red click: edit"
+                                     : kmod == 0 ? "keys  blue: off  grey: mod on  shift+ochre: offset  shift+blue: next page"
+                                     : kmod == 1 ? "keys  blue: off  grey: mod off  shift+ochre: offset  shift+blue: next page"
+                                                 : "keys  blue: off  grey: mod follows fade  shift+ochre: offset  shift+blue: next", GREY, 1);
+    }
+    else if (loop_view == VIEW_KEYS) {                        // v0.23: the vel pages
+        const int own2 = lay_frames[where * 2u + 1u] != 0u, on = m[vm(pg, VF_ON)] != 0;
+        centred(canvas, 240, HELP_Y,
+                pg == (u32)KP_MIX && !own2 ? "vel mix: drop a sample into layer 2 first  shift+blue: next page  red: edit"
+                : !on ? (pg == (u32)KP_MIX ? "vel mix off  blue click: on  shift+blue: next page  red click: edit"
+                       : pg == (u32)KP_DET ? "vel det off  blue click: on  shift+blue: next page  red click: edit"
+                                           : "vel mod off  blue click: on  shift+blue: next page  red click: edit")
+                : pg == (u32)KP_MIX ? "vel mix  blue: off  grey: way  red: return time  shift+blue: next page"
+                : pg == (u32)KP_DET ? "vel det  blue: off  grey: osc2 detune  red: return time  shift+blue: next page"
+                                    : "vel mod  blue: off  grey: mod amount  red: return time  shift+blue: next page", GREY, 1);
+    }
     else if (loop_view == VIEW_INPUT) centred(canvas, 240, HELP_Y, "advanced  drive, stereo cut: next drop  osc2 mod  shift+red: type  blue: back", GREY, 1);
     else if (loop_view == VIEW_NONE && !shift) centred(canvas, 240, HELP_Y, out_edit ? "grey click: drop layer  red click: layer mix  shift+red: edit  shift+blue: input"
                                                                                   : "grey click: drop layer  red click: output  shift+red: edit  shift+blue: input", GREY, 1);
@@ -1225,8 +1685,13 @@ static void fs_step_to(u32 f) {
 static int meets(int x0, int y0, int x1, int y1, int a0, int b0, int a1, int b1) { return x0 < a1 && a0 < x1 && y0 < b1 && b0 < y1; }
 // the building's pixels in [x0, x1) x [y0, y1) (screen, inside its box) laid down at the level shown
 static_assert((int)FS_W * (int)FS_H <= (int)PANE_MOST, "the building's box fits the panes' buffer");
+// v0.29 (proposal): each palette index of the box is a ROLE a note level (FS_TAG); the roles' colours are worked out from
+// the sound's values (fs_colours) and laid down through it
+static unsigned short fs_role[FS_ROLES], fs_role_rec[2][FS_ROLES];   // each role's colour now; what each picture shows
+static u32 fs_role_valid[2], fs_vkey = 0xffffffffu;
 static void fs_blit(void* canvas, int x0, int y0, int x1, int y1) {
-    const unsigned short* pal = FS_565 + sk.level * (u32)FS_PAL;
+    unsigned short pal[FS_PAL];
+    { const unsigned char* t = FS_TAG + sk.level * (u32)FS_PAL; for (u32 i = 0; i < (u32)FS_PAL; ++i) pal[i] = fs_role[t[i]]; }
     const int w = x1 - x0;
     for (int y = y0; y < y1; ++y) {
         const unsigned char* s = fs_box + (y - FS_Y) * FS_W + (x0 - FS_X); unsigned short* d = fs_strip + (y - y0) * w;
@@ -1298,6 +1763,71 @@ static void skin_step(const Op1fFrame* now, u32 where) {
     sk.level = (sk.e16 * 6u + 32768u) >> 16;              // 0..6, rounded (the mockup's lit rows: int(e x 6 + .5))
 }
 
+// v0.29 (proposal, Krikor 2026-12-20): the centre shows FREQ, RESO, OSC2 DETUNE, LAYER MIX, AUTO PAN (width) and the
+// modulation amount / type by its colours and hidden details (black at rest); moving still only with the sound.
+//   FREQ (Krikor): the neon sign イリュージョン on the bridge slab, tubes dark at 0, full pink at 99;
+//   RESO: up to three ochre rings round the beacon on the taller core (the transmitting wave);
+//   OSC2 DETUNE (Krikor): windows on the hall under the sign and more rings on the pyramid, lit in 3 tiers from the ground;
+//   LAYER MIX: the capsule columns (rising = layer 1 light lilac, sinking = layer 2 deeper lilac): the other layer's
+//   column dims as the mix leans away from it (50: both full); AUTO PAN: the podium's line lit out from the middle
+//   (8 segments, 0 = as v0.28); MOD (Krikor): red marks on the left hall's ribs, x ring, - fm, | am, / sync, brighter with the amount.
+// Values quantized (a few steps each), so an LFO or a turn repaints only when a step changes, and only the boxes of the
+// roles whose colour changed (FS_RBOX).
+static unsigned short rgb565(int r, int g, int b) {
+    r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
+    return (unsigned short)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+static int fs_value(u32 where, u32 i) {                 // Krikor: the values as set (an LFO does not touch the centre)
+    int v = 0; op1f_param_get(&op1f_card_illusions, ASK_ENGINE, where, i, &v); return v;
+}
+static void fs_colours(u32 where) {
+    int pan = 0, mod = 0, modt = 0;
+    op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, M_PAN, &pan);
+    op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, M_MOD, &mod);
+    op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, M_MODT, &modt);
+    const int fq = (il_clamp(fs_value(where, P_FREQ), 0, 99) * 57) >> 9, rq = il_clamp(fs_value(where, P_RESO), 0, 40) >> 2;   // x / 9, x / 4 (no division on the unit)
+    const int dq = (il_clamp(fs_value(where, P_DETUNE), 0, 99) * 57) >> 9, mq = (il_clamp(fs_value(where, P_MIX), 0, 100) * 205) >> 11;   // / 9, / 10
+    const int pq = ((il_clamp(pan, 0, PAN_MOST) * 8 + 99) * 41) >> 12, aq = (il_clamp(mod, 0, MOD_MOST) * 205) >> 11, tq = il_clamp(modt, 0, IL_MODS - 1);   // ceil(8 pan / 100), / 10 (exact here)
+    const u32 key = (u32)fq | (u32)rq << 4 | (u32)dq << 8 | (u32)mq << 12 | (u32)pq << 16 | (u32)aq << 20 | (u32)tq << 24;
+    if (key == fs_vkey) return;
+    fs_vkey = key;
+    const int L = 256, Lrg = 256;                         // (Krikor: FREQ is on the sign, the building keeps its light)
+#define LITC(r, g, b, k) rgb565(((r) * Lrg * (k)) >> 16, ((g) * Lrg * (k)) >> 16, ((b) * L * (k)) >> 16)
+    fs_role[FR_BG] = 0;
+    fs_role[FR_C1] = LITC(200, 196, 214, 256); fs_role[FR_C2] = LITC(150, 146, 172, 256); fs_role[FR_C3] = LITC(104, 100, 130, 256);
+    const int m = mq * 10, kA = m <= 50 ? 256 : 256 - (((m - 50) * 53) >> 4), kB = m >= 50 ? 256 : 256 - (((50 - m) * 53) >> 4);   // 166 / 50 ~ 53 / 16
+    fs_role[FR_CAPA] = LITC(226, 220, 242, kA); fs_role[FR_RIMA] = LITC(186, 180, 208, kA);
+    fs_role[FR_CAPB] = LITC(170, 162, 228, kB); fs_role[FR_RIMB] = LITC(130, 122, 192, kB);
+    fs_role[FR_CAPG] = LITC(232, 232, 238, 256); fs_role[FR_RIMG] = LITC(190, 190, 204, 256);
+    fs_role[FR_LIT] = rgb565(255, 214, 130); fs_role[FR_RED] = rgb565(200, 70, 70);
+    static const unsigned char BODY[5][3] = {{96, 154, 216}, {221, 162, 96}, {200, 70, 70}, {162, 164, 166}, {150, 90, 220}};
+    for (u32 i = 0; i < 5u; ++i) fs_role[FR_BODY0 + i] = rgb565(BODY[i][0], BODY[i][1], BODY[i][2]);
+    fs_role[FR_SKIN] = rgb565(236, 230, 222);
+    for (int k = 0; k < 3; ++k) {                         // RESO 0..40: ring k from 13 k on, full 13 later
+        const int t = il_clamp(((rq * 4 - 13 * k) * 315) >> 4, 0, 256);   // x 256 / 13 ~ 315 / 16
+        fs_role[FR_RING1 + k] = rgb565((222 * t) >> 8, (166 * t) >> 8, (96 * t) >> 8);
+    }
+    {   // FREQ 0..99 (Krikor): the neon sign's tubes, dark at 0, full pink at 99; its panel glows a little with them
+        const int t = (fq * 93) >> 2;                       // 0..11 -> 0..255
+        fs_role[FR_NEON] = rgb565(72 + (((255 - 72) * t) >> 8), 40 + (((80 - 40) * t) >> 8), 64 + (((176 - 64) * t) >> 8));
+        fs_role[FR_NEONOFF] = rgb565(72, 40, 64);           // a tube flickering off (the dakuten)
+        fs_role[FR_PANEL] = rgb565(12 + ((36 * t) >> 8), 6 + ((6 * t) >> 8), 14 + ((22 * t) >> 8));
+    }
+    {   // OSC2 DETUNE 0..99 (Krikor): windows on the hall under the sign, more rings on the pyramid, 3 tiers (from 9, 36, 72)
+        const unsigned short win = fs_role[FR_CAPB], ring = fs_role[FR_CAPB];   // (Krikor) oscillator 2's colour: the sinking column's lilac
+        fs_role[FR_DW1] = dq >= 1 ? win : 0; fs_role[FR_DW2] = dq >= 4 ? win : 0; fs_role[FR_DW3] = dq >= 8 ? win : 0;
+        fs_role[FR_DR1] = dq >= 1 ? ring : 0; fs_role[FR_DR2] = dq >= 4 ? ring : 0; fs_role[FR_DR3] = dq >= 8 ? ring : 0;
+    }
+    for (int k = 0; k < 8; ++k) fs_role[FR_W0 + k] = k < pq ? LITC(226, 228, 236, 256) : fs_role[FR_C3];
+    const int ka = aq ? 80 + ((aq * 282) >> 4) : 0;   // 80 + 17.6 aq
+    const unsigned short red = rgb565((229 * ka) >> 8, (40 * ka) >> 8, (23 * ka) >> 8);
+    const unsigned short rib = fs_role[FR_C3];              // (Krikor) on the left hall's ribs: x ring, - fm, | am, / sync
+    fs_role[FR_MODC] = aq ? red : rib;                      // the mark's centre and sides sit on a rib: rib-coloured at rest
+    fs_role[FR_MODH] = aq && tq == IL_MOD_FM ? red : rib; fs_role[FR_MODV] = tq == IL_MOD_AM ? red : 0;
+    fs_role[FR_MODD] = tq == IL_MOD_RING || tq == IL_MOD_SYNC ? red : 0; fs_role[FR_MODA] = tq == IL_MOD_RING ? red : 0;
+#undef LITC
+}
+
 // the page's panes for the shown sound: two, or layer 1 tall when layer 2 plays layer 1's sample (v0.10)
 static void panes_of(u32 where) {
     pane_x[0] = pane_x[1] = WAVE_X; pane_w[0] = pane_w[1] = WAVE_W;
@@ -1317,6 +1847,13 @@ static u32 page_sig(u32 where, u32 how, u32 shift) {
     k = sig_mix(k, drop_target); k = sig_mix(k, out_edit); k = sig_mix(k, (u32)drop_refused); k = sig_mix(k, pool ? 1u : 0u); k = sig_mix(k, said_memory);
     k = sig_mix(k, job.kind); k = sig_mix(k, job.pos); k = sig_mix(k, job.frames);
     k = sig_mix(k, erase_armed); k = sig_mix(k, erase_armed_slot); k = sig_mix(k, erase_armed_layer);
+    { int on = 0; op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, M_KEYS, &on);   // v0.22: the lit keys (keys on only)
+      if (on && lay_frames[where * 2u + 1u]) for (u32 i = 0; i < 8u; ++i) k = sig_mix(k, lit_note[where & 7u][i]); }
+    k = sig_mix(k, kpage & 3u);                              // v0.23: the VEL/KEYS page, and its lit velocities (page on, shown)
+    if (loop_view == VIEW_KEYS && (kpage & 3u) != (u32)KP_KEYS) {
+        int on = 0; op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, vm(kpage & 3u, VF_ON), &on);
+        if (on) for (u32 i = 0; i < 8u; ++i) k = sig_mix(k, lit_vel[where & 7u][i]);
+    }
     for (u32 i = 0; i < sizeof status && status[i]; ++i) k = sig_mix(k, (u32)(unsigned char)status[i]);
     return k;
 }
@@ -1328,6 +1865,7 @@ static void skin_frame(const Op1fFrame* now, u32 where, u32 how) {
     const u32 pic = op1f_frame_picture(now) & 1u;
     const u32 held = op1f_frame_held(now) && rec_valid[pic];
     skin_step(now, where);
+    fs_colours(where);                                     // v0.29
     make_view(where, 0); make_view(where, 1);              // (v0.13 made them in paint)
     panes_of(where);
     const u32 sig = page_sig(where, how, now->shift);
@@ -1344,6 +1882,16 @@ static void skin_frame(const Op1fFrame* now, u32 where, u32 how) {
             else { if (ha) dirty_add(a->x0, a->y0, a->x1, a->y1); if (hb) dirty_add(b->x0, b->y0, b->x1, b->y1); }
         }
         if (rec_level[pic] != sk.level) dirty_add(FS_X + FS_NOTE_X0, FS_Y, FS_X + FS_NOTE_X1, FS_Y + FS_H);   // the note part
+        {   // v0.29: the roles whose colour changed since this picture: their boxes (one rect round them all)
+            int x0 = 255, y0 = 255, x1 = 0, y1 = 0;
+            for (u32 r = 0; r < (u32)FS_ROLES; ++r) {
+                if (fs_role_valid[pic] && fs_role_rec[pic][r] == fs_role[r]) continue;
+                const unsigned char* q = FS_RBOX + 4u * r;
+                if (q[2] <= q[0]) continue;
+                x0 = q[0] < x0 ? q[0] : x0; y0 = q[1] < y0 ? q[1] : y0; x1 = q[2] > x1 ? q[2] : x1; y1 = q[3] > y1 ? q[3] : y1;
+            }
+            if (x1 > x0) dirty_add(FS_X + x0, FS_Y + y0, FS_X + x1, FS_Y + y1);
+        }
         for (int b = 0; b < (int)FS_H; b += FS_BAND) {     // the building's rows changed since this picture: a rect a band of 8 rows
             int x0 = 255, x1 = 0, y0 = -1, y1 = 0;
             for (int y = b; y < b + (int)FS_BAND && y < (int)FS_H; ++y)
@@ -1374,11 +1922,37 @@ static void skin_frame(const Op1fFrame* now, u32 where, u32 how) {
     for (u32 i = 0; i < (u32)IT_COUNT; ++i) if (mask & (1u << i)) pg_rec[pic][i] = pg_now[i];
     // a part not repainted keeps its record; one repainted takes what was painted (the second pass)
     rec_level[pic] = sk.level;
+    for (u32 r = 0; r < (u32)FS_ROLES; ++r) fs_role_rec[pic][r] = fs_role[r];   // v0.29
+    fs_role_valid[pic] = 1;
     rec_valid[pic] = 1; rec_sig[pic] = sig;
 }
 
 // LOOP: the knobs move layer 1's loop start and end and layer 2's; EDIT: the layers' start and end. Without shift a page
 // (256 frames) a step, with shift a frame a step; faster turns take bigger steps.
+// v0.25 (Krikor): a loop point turned a page at a time (not zoomed) lands on the nearest frame within half a page where
+// the wave turns (a peak or a trough; a flat top or bottom: its middle). There a fwdbwd turn has no corner, a FWD / BWD
+// jump starts or ends on a still part of the wave, and the turn crossfade does not cancel the wave. None there: the page
+// step as it is. Zoomed (shift: a frame a step): never, so a point can still be put anywhere.
+static u32 snap_turn(const u8* d, u32 ch, u32 n, u32 t) {
+    if (!d || n < 3u || t >= n) return t;
+    const u32 R = 128u;
+    u32 i = t > R + 64u ? t - R - 64u : 1u;
+    const u32 b = t + R + 64u < n - 2u ? t + R + 64u : n - 2u;
+    u32 best = t, bd = R + 1u;
+    while (i <= b) {
+        u32 j = i; const u8 c = d[i * ch];
+        while (j + 1u < n && d[(j + 1u) * ch] == c) ++j;   // the run of equal codes i..j
+        if (j + 1u < n) {
+            const u8 l = d[(i - 1u) * ch], r = d[(j + 1u) * ch];
+            if ((l < c && r < c) || (l > c && r > c)) {
+                const u32 k = (i + j) >> 1, dist = k > t ? k - t : t - k;
+                if (dist <= R && dist < bd) { bd = dist; best = k; }
+            }
+        }
+        i = j + 1u;
+    }
+    return best;
+}
 static int steps_of(int turned_by) { return turned_by >= 0 ? turned_by >> 10 : -((-turned_by) >> 10); }   // / TURN_STEP (1024)
 static void apply_views(u32 where) {
     const u32 view = (u32)loop_view;
@@ -1406,6 +1980,50 @@ static void apply_views(u32 where) {
         }
         return;
     }
+    if (view == (u32)VIEW_KEYS) {                           // v0.21: KEYS
+        if (keys_flip != keys_flip_used) {
+            const u32 n = keys_flip - keys_flip_used; keys_flip_used = keys_flip;
+            int on = 0; if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, M_KEYS, &on) != 0) on = 0;
+            if (n & 1u) op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, M_KEYS, on ? 0 : 1);
+        }
+        for (u32 pg = (u32)KP_MIX; pg < (u32)KPAGES; ++pg)   // v0.23: each vel page's on / off
+            if (vel_flip[pg] != vel_flip_used[pg]) {
+                const u32 n = vel_flip[pg] - vel_flip_used[pg]; vel_flip_used[pg] = vel_flip[pg];
+                int on = 0; if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, vm(pg, VF_ON), &on) != 0) on = 0;
+                if (n & 1u) op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, vm(pg, VF_ON), on ? 0 : 1);
+            }
+        const u32 pg = kpage & 3u;
+        if (kmod_clicks != kmod_clicks_used) {              // on -> off -> follows the fade -> on
+            const u32 n = kmod_clicks - kmod_clicks_used; kmod_clicks_used = kmod_clicks;
+            int t = 0; if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, M_KMOD, &t) != 0) t = 0;
+            u32 r = (u32)il_clamp(t, 0, 2) + n; while (r >= 3u) r -= 3u;   // (no division: the unit links no __umodsi3)
+            op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, M_KMOD, (int)r);
+        }
+        for (u32 k = 0; k < 4u; ++k) {                      // blue SPLIT, ochre XFADE (shift: OFFSET), grey OCT 1, red OCT 2
+            for (u32 fine = 0; fine < 2u; ++fine) {
+                volatile int* t = fine ? turned_fine : turned; int* used = fine ? turned_fine_used : turned_used;
+                const int detents = steps_of(t[k] - used[k]);
+                if (!detents) continue;
+                used[k] += detents * TURN_STEP;
+                const int a = detents < 0 ? -detents : detents;
+                u32 at; int lo, hi, step = 1;
+                if (pg != (u32)KP_KEYS) {                   // v0.23: a vel page: blue SPLIT, ochre XFADE, grey the way / the amount, red return
+                    at = vm(pg, k == 0u ? (u32)VF_SPLIT : k == 1u ? (u32)VF_XFADE : k == 2u ? (u32)VF_GREY : (u32)VF_RET);
+                    lo = 0; hi = 127;                         // v0.24: red return 0..127 (a time; was on / off)
+                    if (k == 2u) { if (pg == (u32)KP_MIX) hi = 1; else { hi = pg == (u32)KP_DET ? VDET_MOST : VMOD_MOST; lo = -hi; } }
+                    if (k != 2u || pg != (u32)KP_MIX) step = fine ? 1 : a >= 3 ? 4 : 1;   // shift: a step a detent
+                }
+                else if (k == 0u) { at = M_SPLIT; lo = 0; hi = 127; step = a >= 3 ? 4 : 1; }   // faster turns: 4 a detent
+                else if (k == 1u && fine) { at = M_XOFF; lo = -XOFF_MOST; hi = XOFF_MOST; }
+                else if (k == 1u) { at = M_XFADE; lo = 0; hi = XFADE_MOST; step = a >= 3 ? 2 : 1; }
+                else { at = k == 2u ? (u32)M_OCT1 : (u32)M_OCT2; lo = -OCT_MOST; hi = OCT_MOST; }
+                int v = 0;
+                if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, at, &v) == 0)
+                    op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, at, il_clamp(v + detents * step, lo, hi));
+            }
+        }
+        return;
+    }
     for (u32 k = 0; k < 4u; ++k) {
         for (u32 fine = 0; fine < 2u; ++fine) {
             volatile int* t = fine ? turned_fine : turned; int* used = fine ? turned_fine_used : turned_used;
@@ -1428,6 +2046,8 @@ static void apply_views(u32 where) {
             const int last = frames ? (int)frames - 1 : 4095 * 256 + 255;
             int p = il_clamp(page * 256 + part, 0, last);          // an end left past the layer's end starts from its last frame
             p = il_clamp(p + detents * speed * (fine ? 1 : 256), 0, last);
+            if (view == (u32)VIEW_LOOP && !fine && frames && pool)   // v0.25: snapped to where the wave turns
+                p = (int)snap_turn(region(where, layer) + (u32)HEAD, lay_stereo[where * 2u + layer] + 1u, frames, (u32)p);
             op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, at, p >> 8);
             op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, at + 1u, p & 255);
         }
@@ -1512,6 +2132,68 @@ static void apply_erase(u32 where) {
 
 static struct { u32 stood, refusal_said; } page;
 
+// ---------------------------------------------------------------- v0.20: the factory presets (option A)
+// A bundled sound (recipe "sounds") may hold only the unit's own members, never op1f_more, so a factory sound carries a
+// code in value 6 ("preset", no knob turns it: shift + ochre is TUNE's) and the preset's more values and layers are in
+// the pack (illusions_presets.h). A sound loaded with a code gets them here when all its more values are at their starts
+// (a sound of its own is never touched). The code goes back to 0 once the values have held for PRESET_HOLD frames, so
+// a sound saved from it is an ordinary sound (codes are 32001..32767: a lower value 6, an older sound's leftover
+// knob word, is never touched); until then a load that comes after them (the base puts a loaded sound's
+// more values in place on its own frame) is met by setting them again. A sound with a code and values of its own has
+// its code put back to 0 after PRESET_GIVE_UP frames, untouched otherwise. The layers' ids (0xffc1..) are read from the
+// pack's table by step_job, not from files.
+enum { PRESET_HOLD = 30, PRESET_GIVE_UP = 60, PRESET_CODE_LOW = 32001 };   // frames (~0.5 s, ~1 s); codes 32001..32767 only
+static u32 preset_held[SLOTS], preset_wait[SLOTS], presets_applied, presets_refused;
+static const IlPreset* preset_of(int code) {
+    for (u32 i = 0; i < (u32)IL_PRESET_COUNT; ++i) if (IL_PRESET[i].code == code && code > 0) return &IL_PRESET[i];
+    return 0;
+}
+static void apply_presets(u32 riding) {
+    for (u32 slot = 0; slot < (u32)SLOTS; ++slot) {
+        int code = 0;
+        if (!(riding & (1u << slot)) || op1f_param_get(&op1f_card_illusions, ASK_ENGINE, slot, P_PRESET, &code) != 0 || code < (int)PRESET_CODE_LOW) {
+            preset_held[slot] = preset_wait[slot] = 0; continue;   // no code (or an old sound's leftover word): never touched
+        }
+        const IlPreset* pr = preset_of(code);
+        if (!pr) {                                                // a code of no preset of this version: nothing to give
+            if (++preset_wait[slot] >= (u32)PRESET_GIVE_UP) {
+                op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u: preset code %d is no factory preset of this version: set back to 0", slot + 1u, code);
+                op1f_param_set(&op1f_card_illusions, ASK_ENGINE, slot, P_PRESET, 0); preset_wait[slot] = 0;
+            }
+            continue;
+        }
+        u32 at_start = 1, at_preset = 1, ok = 1;
+        for (u32 i = 0; i < (u32)MORES; ++i) {
+            int v = 0;
+            if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, slot, i, &v) != 0) { ok = 0; break; }
+            if (v != IL_MORE_START[i]) at_start = 0;
+            if (v != pr->more[i]) at_preset = 0;
+        }
+        if (!ok) continue;
+        if (at_preset) {
+            preset_wait[slot] = 0;
+            if (++preset_held[slot] >= (u32)PRESET_HOLD) {
+                op1f_param_set(&op1f_card_illusions, ASK_ENGINE, slot, P_PRESET, 0);
+                op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u: factory preset '%s' in place (code %d set back to 0)", slot + 1u, pr->name, code);
+                preset_held[slot] = 0;
+            }
+            continue;
+        }
+        preset_held[slot] = 0;
+        if (at_start) {
+            for (u32 i = 0; i < (u32)MORES; ++i) op1f_more_set(&op1f_card_illusions, ASK_ENGINE, slot, i, pr->more[i]);
+            presets_applied = presets_applied + 1u; preset_wait[slot] = 0;
+            op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u: factory preset '%s' given (code %d)", slot + 1u, pr->name, code);
+            continue;
+        }
+        if (++preset_wait[slot] >= (u32)PRESET_GIVE_UP) {        // the sound has values of its own: never overwritten
+            op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u: preset code %d left aside, the sound has values of its own: set back to 0", slot + 1u, code);
+            op1f_param_set(&op1f_card_illusions, ASK_ENGINE, slot, P_PRESET, 0);
+            presets_refused = presets_refused + 1u; preset_wait[slot] = 0;
+        }
+    }
+}
+
 extern "C" void illusions_frame(const Op1fFrame* now) OP1F_NAMED("illusions_frame");
 extern "C" void illusions_frame(const Op1fFrame* now) {
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
@@ -1527,6 +2209,7 @@ extern "C" void illusions_frame(const Op1fFrame* now) {
     }
     const u32 where = shown_where;
     watch_drop_keys();
+    if (!now->disk) apply_presets(op1f_riding(&op1f_card_illusions, ASK_ENGINE));   // v0.20: before the layers' loads
     if (pool && !now->disk) {
         watch_drop();
         step_job();
@@ -1541,6 +2224,14 @@ extern "C" void illusions_frame(const Op1fFrame* now) {
         if (t != said_turns && said_shift < 200u) {
             op1f_log(3, LOG_FILE, __LINE__, "illusions: main view turns of ochre / grey / red: %u, %u with shift (since the start %u, %u)", t - said_turns, ts - said_turns_shift, t, ts);
             said_turns = t; said_turns_shift = ts; said_shift = said_shift + 1u;
+        }
+    }
+    if (frame_count - vel_said_at >= 600u) {                 // v0.23: every ~10 s with notes: the lowest / highest velocity
+        vel_said_at = frame_count;
+        const u32 n = vel_notes;
+        if (n != vel_said_notes) {
+            op1f_log(3, LOG_FILE, __LINE__, "illusions: velocity lowest %u highest %u (%u notes)", vel_lo, vel_hi, n - vel_said_notes);
+            vel_said_notes = n; vel_reset = 1;
         }
     }
     const u32 how = shown_how;

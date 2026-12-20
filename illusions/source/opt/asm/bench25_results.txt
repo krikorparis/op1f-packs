@@ -1,0 +1,18 @@
+bench25.cpp, GNU Blackfin simulator, CYCLES of one mono voice's render (128 samples), average of blocks 8..63 / peak.
+One layer of 30,000 frames on both oscillators (MIX 50), RESO 40, A4 (1.68 frames a DOC frame), the note starting
+200 frames before the loop. v0.24 = pack/illusions (archive/v0.24_2026-12-19); v0.25 = _stage/v025_wip (asm).
+case                                              v0.24           v0.25           difference
+A fwd loop (il_line_m, control)                   19,121/19,289   19,220/19,389   +99 / +100   (+0.5 %)
+B bwd loop, fade 20 % (il_line_x)                 22,032/22,202   22,145/22,321   +113 / +119
+C fwdbwd, loop 1000, fade 0                       22,977/23,506   23,094/23,629   +117 / +123
+D fwdbwd, loop 1000, fade 10 %                    22,987/23,516   24,566/27,084   +1,579 / +3,568
+E fwdbwd, loop 1000, fade 100 % (always in a zone) 22,987/23,516  26,832/27,624   +3,845 / +4,108 (+16.7 %)
+F E with VOLUME +12 dB (il_line_b)                29,738/30,540   34,170/35,227   +4,432 / +4,687
+G E with fm 50 (il_line_mod)                      23,675/24,146   28,442/28,972   +4,767 / +4,826
+H fwdbwd, loop 200, fade 100 %                    22,995/23,516   26,839/27,624   +3,844 / +4,108
+(v0.24's fade had no effect on fwdbwd: its D / E / H = C.)
+In a turn zone: ~45 cycles more for each oscillator's DOC frame (zone test, a 32-bit multiply, the mirror's byte,
+the mix); outside a zone with a fade on: ~5; fade 0: v0.24's loop (the rest, +~100 a render: setting up the args).
+Unit ~1.5x the simulator (earlier logs). Code: the asm 19,380 -> 22,652 bytes (+3,272).
+Proof: fuzz8 (24,000 line trials, 2,700 with a turn crossfade) and fuzz18 (il_line_mod, 2,995 with one): asm = C,
+0 differ; a planted fault (mirror index +1) caught (639 trials differ). x86: v0.25 = v0.24 at fade 0 (pp_bitexact25).

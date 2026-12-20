@@ -8,7 +8,7 @@
 #include <algorithm>
 #include "illusions.cpp"
 // ---- stand-ins for the base
-static int params[8][8], mores[8][34];
+static int params[8][8], mores[8][MORES];   // v0.21: 41
 static int heard_shift;                                   // v0.10: what an LFO adds to the values render hears
 static std::map<std::string, std::vector<unsigned char>> files;
 static std::vector<short> buf[8]; static unsigned buf_stereo[8], buf_dropped[8], buf_done[8];
@@ -27,7 +27,7 @@ unsigned op1f_riding(const Op1fCard*, unsigned) { return riding; }
 int op1f_param_get(const Op1fCard*, unsigned, unsigned p, unsigned i, int* o) { if (p > 7 || i > 7) return OP1F_BAD_NAME; *o = params[p][i]; return 0; }
 int op1f_param_heard(const Op1fCard* c, unsigned a, unsigned p, unsigned i, int* o) { const int r = op1f_param_get(c, a, p, i, o); *o += heard_shift; return r; }
 int op1f_param_set(const Op1fCard*, unsigned, unsigned p, unsigned i, int v) { params[p][i] = v; return 0; }
-int op1f_more_get(const Op1fCard*, unsigned, unsigned p, unsigned i, int* o) { if (p > 7 || i > 33) return OP1F_BAD_NAME; *o = mores[p][i]; return 0; }
+int op1f_more_get(const Op1fCard*, unsigned, unsigned p, unsigned i, int* o) { if (p > 7 || i >= (unsigned)MORES) return OP1F_BAD_NAME; *o = mores[p][i]; return 0; }
 int op1f_more_set(const Op1fCard*, unsigned, unsigned p, unsigned i, int v) { mores[p][i] = v; return 0; }
 int op1f_sample_get(const Op1fCard*, unsigned p, Op1fSample* s) {
     if (p > 7) return OP1F_BAD_NAME;

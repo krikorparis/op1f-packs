@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""make_test_presets.py: three test presets for the preset mechanism, made in the form the unit saves (a sound file with
+op1f_more, and its layers as <id>.ilm), so gen_presets.py takes them the way it will take Krikor's six.
+  python3 make_test_presets.py presets/test pack/illusions/recipe.json pack/illusions/init.json
+Sounds: "saw loop" (one looped saw layer, RESO 20), "ring pan" (two layers, ring 60, AUTO PAN 100), "fade pad"
+(a looped layer with a 40 % crossfade, layer 2 = layer 1 at +7 semitones fwdbwd, VOLUME 1 +6 dB, OUTPUT +6 dB).
+v0.25: "sine" (Krikor: no "t "; the three others renamed too: fade pad, ring pan, saw loop), a looped sine as t saw loop's saw, filter open, RESO 0. "fade pad" unchanged: its layer
+plays fwdbwd with fade 1 at 40 %, which v0.25's turn crossfade now uses (before v0.25 the fade did nothing in fwdbwd)."""
+import json, math, os, random, struct, sys
+
+out, recipe_path, init_path = sys.argv[1:4]
+eng = json.load(open(recipe_path))["card"]["asks"][0]
+P = {p["name"]: p for p in eng["params"]}
+more = eng["more"]; names = [m["name"] for m in more]
+
+
+def ratio(to, frm):
+    q = to // frm; rest = to - q * frm
+    return q, ((rest << 16) + frm - 1) // frm
+
+
+def word(pname, v):                      # the base's word_of (module/build_r6d_engines.cpp), dsynth's row 0..32767
+    p = P[pname]; q, f = ratio(32767, p["high"] - p["low"]); d = v - p["low"]
+    return min(32767, d * q + ((d * f) >> 16))
+
+
+def ilm(path, st, codes):
+    codes = bytes(max(1, min(255, int(c))) for c in codes)
+    open(path, "wb").write(b"ILM1" + struct.pack("<I", len(codes)) + bytes([0, st, 0, 0]) + b"\0\0\0\0" + codes)
+
+
+def values(**kw):
+    v = [m["start"] for m in more]
+    for k, x in kw.items():
+        v[names.index(k.replace("_", " "))] = x
+    return v
+
+
+def pos(prefix, layer, frame):
+    return {"%s %d" % (prefix, layer): frame >> 8, "%s fine %d" % (prefix, layer): frame & 255}
+
+
+os.makedirs(os.path.join(out, "sounds"), exist_ok=True); os.makedirs(os.path.join(out, "layers"), exist_ok=True)
+init = json.load(open(init_path))
+rnd = random.Random(7)
+SR = 1e6 / 34                            # 34 us
+# layer files (ids as a drop would give them)
+saw = [128 + 100 * (2 * ((i % 112) / 112.0) - 1) for i in range(112 * 40)]          # C4 at 34 us
+ilm(os.path.join(out, "layers", "1a2b.ilm"), 34, saw)
+sine = [128 + 110 * math.sin(2 * math.pi * 262 * i / SR) * math.exp(-i / 6000.0) for i in range(9000)]
+ilm(os.path.join(out, "layers", "3c4d.ilm"), 34, sine)
+noise = [128 + 90 * rnd.uniform(-1, 1) * math.exp(-i / 900.0) for i in range(3000)]
+ilm(os.path.join(out, "layers", "5e6f.ilm"), 50, noise)
+# v0.25 (Krikor): "sine", a sine in the same form as t saw loop's saw: 40 cycles of 112 frames (C4 at 34 us), +-100 codes
+sine_l = [128 + 100 * math.sin(2 * math.pi * i / 112.0) for i in range(112 * 40)]
+pad = [128 + 60 * math.sin(2 * math.pi * 262 * i / SR) + 25 * math.sin(2 * math.pi * 524.7 * i / SR) + 12 * math.sin(2 * math.pi * 789 * i / SR) for i in range(12000)]
+ilm(os.path.join(out, "layers", "7a8b.ilm"), 34, pad)
+ilm(os.path.join(out, "layers", "9c0d.ilm"), 34, [round(x) for x in sine_l])   # v0.25
+
+
+def sound(fname, name, params, vals, adsr=None):
+    s = dict(init); s["name"] = name
+    k = [word("freq", params[0]), word("reso", params[1]), word("osc2 detune", params[2]), word("layer mix", params[3]), word("sample rate", params[4]), 4711, 0, 0]
+    s["knobs"] = k                                     # knob 6 a leftover of another sound: gen_presets.py sets it
+    if adsr: s["adsr"] = adsr
+    s["op1f_more"] = {"engine": {"name": "illusions", "values": vals}}
+    s["mtime"] = 1797500000
+    json.dump(s, open(os.path.join(out, "sounds", fname), "w"))
+
+
+L = len(saw)
+sound("saw.json", "saw loop", [60, 20, 0, 0, 95],
+      values(file_1=0x1a2b, loop_1=1, **pos("lstart", 1, 112 * 8), **pos("lend", 1, 112 * 30 - 1)))
+sound("ring.json", "ring pan", [75, 10, 3, 50, 95],
+      values(file_1=0x3c4d, file_2=0x5e6f, mod=60, mod_type=0, auto_pan=100, **pos("end", 1, 8999), **pos("end", 2, 2999)),
+      adsr=[64, 9600, 20000, 12288, 4000, 4800, 18432, 23909])
+sound("pad.json", "fade pad", [55, 5, 20, 50, 95],
+      values(file_1=0x7a8b, loop_1=1, fade_1=40, volume_1=55, tune_2=700, mode_1=2, output=6, **pos("lstart", 1, 2001), **pos("lend", 1, 11009)),   # v0.25 (Krikor): snapped (were 2000 / 11000)
+      adsr=[6000, 9600, 32767, 9000, 4000, 4800, 18432, 23909])
+sound("sine.json", "sine", [99, 0, 0, 0, 95],                       # v0.25: filter open, no resonance, oscillator 1 alone
+      values(file_1=0x9c0d, loop_1=1, **pos("lstart", 1, 112 * 8), **pos("lend", 1, 112 * 30 - 1)))
+reg = os.path.join(out, "registry.json")
+if not os.path.exists(reg):
+    json.dump({"code_base": 32700, "id_base": 0xfff0, "presets": [], "files": []}, open(reg, "w"), indent=2)
+print("test presets written to", out)

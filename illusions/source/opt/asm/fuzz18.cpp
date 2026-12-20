@@ -18,7 +18,7 @@ static int oA[256], oB[256];
 static int words_differ(const void* a, const void* b, unsigned n) { const int* p = (const int*)a; const int* q = (const int*)b; for (unsigned i = 0; i < n / 4; ++i) if (p[i] != q[i]) return 1; return 0; }
 int main() {
     for (int l = 0; l < 2; ++l) for (int i = 0; i < 6000; ++i) data[l][i] = (unsigned char)(rr(255) + 1);
-    int bad[4] = {0, 0, 0, 0}, xfades = 0, boosts = 0, syncs = 0, restarts = 0, fasts = 0;
+    int bad[4] = {0, 0, 0, 0}, xfades = 0, pps = 0, boosts = 0, syncs = 0, restarts = 0, fasts = 0;
     for (int trial = 0; trial < 24000; ++trial) {
         const int ty = trial & 3, fastw = (trial >> 2) & 1;          // fastw: both FWD / TRIG, no crossfade (the fast loops)
         IlLayer L[2]; IlVoice va, vb; memset(&va, 0, sizeof va);
@@ -34,7 +34,7 @@ int main() {
             if (y->mode == IL_TRIG) y->loop_start = y->loop_end = 0;
             va.idx[o] = (il_u32)rr(fr + 20); va.frac[o] = (il_u32)rr(65536); va.on[o] = rr(6) != 0; va.dir[o] = rr(3) - 1;
             y->fade = !fastw && rr(3) ? (il_u32)rr(101) : 0u;
-            il_xf_of(y, &va, o);
+            il_xf_of(y, &va, o); il_pp_of(y); if (y->pn[0] | y->pn[1]) ++pps;   // v0.25: fwdbwd turn crossfade
             if (y->xn) ++xfades;
         }
         va.node[0] = big(23000); for (int k = 0; k < 3; ++k) va.bin[0][k] = big(30000);
@@ -62,6 +62,6 @@ int main() {
         if (ty == 3) { ++syncs; if (va.idx[0] == il_mod.start0 && i0 != il_mod.start0) ++restarts; }
         if (words_differ(oA, oB, sizeof oA) || words_differ(&va, &vb, sizeof va)) { ++bad[ty]; if (bad[ty] < 4) out_int(-2000000 - trial); }
     }
-    out_int(xfades); out_int(boosts); out_int(fasts); out_int(restarts); out_int(bad[0]); out_int(bad[1]); out_int(bad[2]); out_int(bad[3]);
+    out_int(pps); out_int(xfades); out_int(boosts); out_int(fasts); out_int(restarts); out_int(bad[0]); out_int(bad[1]); out_int(bad[2]); out_int(bad[3]);
     return 0;
 }

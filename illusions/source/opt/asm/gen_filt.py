@@ -325,7 +325,51 @@ e("\t.size _il_line_m, .-_il_line_m")
 # A generic oscillator (FWD / TRIG, BWD, ping-pong) a frame, by branches: il_osc<1> and il_move. The levels and the node
 # as il_line_m (both levels <= 32767: every value within 16 bits).
 DIR = 144                                          # IlVoice: dir[2]
-def oscx(o, pd, dst, sfx="", incoff=None):        # v0.18: sfx for its own labels, incoff: where its step is read
+PZ, PNL, PNH, PQL, PQH = 260, 268, 276, 284, 292   # v0.25: IlLineArgs' fwdbwd turn crossfade
+def pp_zone(o, t):                                 # v0.25: s = i - lo < pnl, or s = hi - i < pnh: into the mix
+    e(f"\tR1 = [P5 + {116 + 4 * o}];")
+    e(f"\tR1 = R2 - R1;")
+    e(f"\tR4 = [P5 + {PNL + 4 * o}];")
+    e(f"\tCC = R1 < R4 (IU);")
+    e(f"\tIF CC JUMP .Lpl{t};")
+    e(f"\tR1 = [P5 + {124 + 4 * o}];")
+    e(f"\tR1 = R1 - R2;")
+    e(f"\tR4 = [P5 + {PNH + 4 * o}];")
+    e(f"\tCC = R1 < R4 (IU);")
+    e(f"\tIF CC JUMP .Lph{t};")
+def pp_mix(o, pd, dst, t):
+    def tail(lab):                                 # A = value >>> 7 (code - 128), B = mirror code - 128: (A + ((B - A) w >> 15)) << 7
+        e(f"\tP2 = R5;")
+        e(f"\tP2 = {pd} + P2;")
+        e(f"\tR5 = B[P2] (Z);")
+        e(f"\tBITTGL (R5, 7);")
+        e(f"\tR5 = R5.B (X);")
+        e(f"\tR1 = {dst} >>> 7;")
+        e(f"\tR5 = R5 - R1;")
+        e(f"\tR5 = R5.L * R4.L (IS);")
+        e(f"\tR5 >>>= 15;")
+        e(f"\tR1 = R1 + R5;")
+        e(f"\t{dst} = R1 << 7;")
+        e(f"\tJUMP .Lppg{t};")
+    e(f".Lpl{t}:")                                 # v0.25: at lo: w from (pnl - s), the mirror lo - s
+    e(f"\tR4 = R4 - R1;")
+    e(f"\tR5 = [P5 + {PQL + 4 * o}];")
+    e(f"\tR4 *= R5;")
+    e(f"\tR4 >>= 10;")
+    e(f"\tR5 = [P5 + {116 + 4 * o}];")
+    e(f"\tR5 = R5 - R1;")
+    tail("l")
+    e(f".Lph{t}:")                                 # at hi: w from (pnh - s), the mirror hi + s
+    e(f"\tR4 = R4 - R1;")
+    e(f"\tR5 = [P5 + {PQH + 4 * o}];")
+    e(f"\tR4 *= R5;")
+    e(f"\tR4 >>= 10;")
+    e(f"\tR5 = [P5 + {124 + 4 * o}];")
+    e(f"\tR5 = R5 + R1;")
+    tail("h")
+def oscx(o, pd, dst, sfx="", incoff=None, pp=None):   # v0.18: sfx for its own labels, incoff: where its step is read
+    # v0.25 pp: fwdbwd's turn crossfade: None, looked at when the layer has one (il_line_b, il_line_mod); True, always (il_line_x's
+    # loop for a call with one); False, none (il_line_x's loop otherwise: v0.24's code)
     on, idx, frac, t = 16 + 4 * o, 4 * o, 8 + 4 * o, f"x{o}{sfx}"
     e(f"\tR0 = [P4 + {on}];")
     e(f"\tR1 = [P5 + {36 + 4 * o}];")
@@ -364,6 +408,15 @@ def oscx(o, pd, dst, sfx="", incoff=None):        # v0.18: sfx for its own label
     e(f"\tR2 = [P5 + {140 + 4 * o}];")
     e(f"\tJUMP .Lst{t};")
     e(f".Lpp{t}:")
+    # v0.25: fwdbwd's turn crossfade (il_ppmix): near the loop's first frame lo (s = i - lo < pnl) or last frame hi
+    # (s = hi - i < pnh) the value is mixed with the mirror frame (lo - s, hi + s), w = (n - s) x 2^24 / n >> 10
+    if pp is None:                                 # a not-taken branch without one
+        e(f"\tR1 = [P5 + {PZ + 4 * o}];")
+        e(f"\tCC = R1 == 0;")
+        e(f"\tIF !CC JUMP .Lpz{t};")
+    elif pp:
+        pp_zone(o, t)
+    e(f".Lppg{t}:")
     e(f"\tR1 = [P4 + {DIR + 4 * o}];")
     e(f"\tR4 = [P5 + {116 + 4 * o}];")             # lo
     e(f"\tR5 = [P5 + {124 + 4 * o}];")             # hi
@@ -460,6 +513,11 @@ def oscx(o, pd, dst, sfx="", incoff=None):        # v0.18: sfx for its own label
     e(f"\tR0 >>>= 15;")
     e(f"\t{dst} = {dst} + R0;")
     e(f"\tJUMP .Lxfb{t};")
+    if pp is None:
+        e(f".Lpz{t}:")
+        pp_zone(o, t)
+        e(f"\tJUMP .Lppg{t};")
+    if pp is not False: pp_mix(o, pd, dst, t)
     e(f".Lz{t}:")
     e(f"\t{dst} = 0;")
     e(f"\tJUMP .Ld{t};")
@@ -514,11 +572,21 @@ e("\tJUMP.L .Llinex_end;")
 e(".Llinex_go:")
 e("\tP2 = R0;")
 e("\tR7 = [P4 + 24];")
+e(f"\tR0 = [P5 + {PZ}]; R1 = [P5 + {PZ + 4}]; R0 = R0 | R1; CC = R0 == 0;")   # v0.25: a fwdbwd turn crossfade: its own loop
+e("\tIF !CC JUMP .Llinexp;")
 e("\tLSETUP (.Llbx, .Llex) LC0 = P2;")
 e(".Llbx:")
-oscx(0, "P0", "R6")
-oscx(1, "P1", "R3")
+oscx(0, "P0", "R6", pp=False)
+oscx(1, "P1", "R3", pp=False)
 node_store("x")
+e("\tJUMP .Llinex_out;")
+e(".Llinexp:")
+e("\tLSETUP (.Llbxp, .Llexp) LC0 = P2;")
+e(".Llbxp:")
+oscx(0, "P0", "R6", "p", pp=True)
+oscx(1, "P1", "R3", "p", pp=True)
+node_store("xp")
+e(".Llinex_out:")
 e("\t[P4 + 24] = R7;")
 e(".Llinex_end:")
 e("\tL0 = 0;")

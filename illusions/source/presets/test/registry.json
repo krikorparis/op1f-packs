@@ -1,0 +1,61 @@
+{
+  "code_base": 32700,
+  "id_base": 65520,
+  "presets": [
+    {
+      "name": "t fade pad",
+      "code": 32701
+    },
+    {
+      "name": "t ring pan",
+      "code": 32702
+    },
+    {
+      "name": "t saw loop",
+      "code": 32703
+    },
+    {
+      "name": "sine",
+      "code": 32704
+    },
+    {
+      "name": "fade pad",
+      "code": 32705
+    },
+    {
+      "name": "ring pan",
+      "code": 32706
+    },
+    {
+      "name": "saw loop",
+      "code": 32707
+    }
+  ],
+  "files": [
+    {
+      "id": 65521,
+      "key": "3da1e3dc-12000-34",
+      "from": "7a8b.ilm"
+    },
+    {
+      "id": 65522,
+      "key": "8dd2ca4a-9000-34",
+      "from": "3c4d.ilm"
+    },
+    {
+      "id": 65523,
+      "key": "6609a91a-3000-50",
+      "from": "5e6f.ilm"
+    },
+    {
+      "id": 65524,
+      "key": "cbcdc300-4480-34",
+      "from": "1a2b.ilm"
+    },
+    {
+      "id": 65525,
+      "key": "c208e000-4480-34",
+      "from": "9c0d.ilm"
+    }
+  ]
+}

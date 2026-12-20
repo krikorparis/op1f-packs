@@ -40,8 +40,8 @@ int main() {
     }
     out_int(clamps); out_int(bad);
     // 2. the line: il_line_m (FWD / TRIG, no boost), il_line_x (PLAY MODEs), il_line_b (boost) against their C
-    int bad2[4] = {0, 0, 0, 0}, xfades = 0;
-    for (int trial = 0; trial < 8000; ++trial) {
+    int bad2[4] = {0, 0, 0, 0}, xfades = 0, pps = 0;
+    for (int trial = 0; trial < 24000; ++trial) {
         const int kind = trial % 4;                                   // v0.18: 3 il_line_bf
         IlLayer L[2]; IlVoice va, vb; memset(&va, 0, sizeof va);
         for (int o = 0; o < 2; ++o) {
@@ -54,7 +54,7 @@ int main() {
             if (y->mode == IL_TRIG) y->loop_start = y->loop_end = 0;
             va.idx[o] = (il_u32)rr(fr + 20); va.frac[o] = (il_u32)rr(65536); va.on[o] = rr(6) != 0; va.dir[o] = rr(3) - 1;
             y->fade = kind != 3 && rr(3) ? (il_u32)rr(101) : 0u;  // v0.10: the loop's crossfade (none for il_line_bf)
-            il_xf_of(y, &va, o);
+            il_xf_of(y, &va, o); il_pp_of(y); if (y->pn[0] | y->pn[1]) ++pps;   // v0.25: fwdbwd turn crossfade
             if (y->xn) ++xfades;
         }
         va.node[0] = big(23000); for (int k = 0; k < 3; ++k) va.bin[0][k] = big(30000);
@@ -75,6 +75,6 @@ int main() {
         else { il_line_x_c(&a); il_line_bf(&b); }
         if (words_differ(oA, oB, sizeof oA) || words_differ(&va, &vb, sizeof va)) { ++bad2[kind]; if (bad2[kind] < 4) out_int(-2000000 - trial); }
     }
-    out_int(xfades); out_int(bad2[0]); out_int(bad2[1]); out_int(bad2[2]); out_int(bad2[3]);
+    out_int(pps); out_int(xfades); out_int(bad2[0]); out_int(bad2[1]); out_int(bad2[2]); out_int(bad2[3]);
     return 0;
 }

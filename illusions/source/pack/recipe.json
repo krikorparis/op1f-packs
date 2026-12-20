@@ -1,7 +1,7 @@
 {
-  "about": "illusions: an Ensoniq Mirage voice (from the Illusions plugin) as a synth engine. Two layers of 8-bit wavesamples played by the Mirage's DOC without interpolation, its voice line, and its CEM3328 filter with resonance (full compensation), the Mirage's cutoff and resonance ranges, key tracking fixed at the middle. Clips come in by Drop on its page through the Mirage's sampling path at their own level (input filter, NE570 at unity gain, 8-bit A/D at the Mirage's sample time); a click of the grey knob picks the layer the next Drop fills; shift + blue click opens INPUT: DRIVE (0..+30 dB, 0 = v0.2's +12) and the channel a stereo cut comes in by (L + R, L or R: every layer is mono). Knobs: FREQ, RESO, OSC2 DETUNE, LAYER MIX; with shift: SAMPLE RATE, and for the drop layer TUNE (ochre: -12..+12, a semitone a detent; shift + ochre click: a cent a detent), VOLUME (grey: -inf, -48..+24 dB before the voice line) and PLAY MODE (red: fwd, bwd, fwdbwd). Shift + grey click twice erases the drop layer and puts its values back to their starts. Clicks of the red knob go to EDIT (each layer's start and end), LOOP (each layer's loop start and end; shift + red click there sets each loop's crossfade) and back: pages of 256 frames, with shift single frames and the wave zoomed. Loops and layers kept with the sound (more values); the imported layers kept as files of its folder. OSC2 DETUNE 0-99 as the Mirage's (an offset on oscillator 2's frequency word, halved on the lowest keys); oscillator 2 starts 4-5 DOC frames after oscillator 1 and is strobed 2 us after it, as on the Mirage. Its page (v0.16): plain, the waves in the Illusions plugin's greys, the layer labels upright at the left, each layer's rate (and VOLUME, TUNE, PLAY MODE when set) inside its pane's top right, the values spread to the sides; in the middle a pixel-art metabolist building moving like an Escher model with six little people, its windows and halo lit by the notes; the page holds its picture and repaints only what changes. v0.15: SAMPLE RATE turned clockwise raises the rate; OUTPUT 0..+24 dB (main view: shift + red click, then the red knob); in LOOP the loop end zoomed shows the loop's join. v0.17: in INPUT (shift + blue click) the grey knob sets AUTO PAN (0 mono .. 100 the Mirage stereo circuit's places, each note on the next free place, from the Illusions plugin); shift + red click goes to EDIT, LOOP and back, a red click switches the red knob between OUTPUT (the start) and LAYER MIX (in LOOP: the fades). v0.18: in INPUT (now the advanced page) the red knob sets how much oscillator 2 modulates oscillator 1 (0 off .. 100) and shift + red click its type: ring, fm, am (the DOC's) or sync. v0.19: the modulation takes oscillator 2 at its layer's full scale, and FM swings oscillator 1 by up to 8 times oscillator 2's own frequency; the panes on a grey slab with the wave in the building's tones; the building moves only while the sound plays. v0.19 by Krikor.",
+  "about": "illusions: an Ensoniq Mirage voice (from the Illusions plugin) as a synth engine. Two layers of 8-bit wavesamples played by the Mirage's DOC without interpolation, its voice line, and its CEM3328 filter with resonance (full compensation), the Mirage's cutoff and resonance ranges, key tracking fixed at the middle. Clips come in by Drop on its page through the Mirage's sampling path at their own level (input filter, NE570 at unity gain, 8-bit A/D at the Mirage's sample time); a click of the grey knob picks the layer the next Drop fills; shift + blue click opens INPUT: DRIVE (0..+30 dB, 0 = v0.2's +12) and the channel a stereo cut comes in by (L + R, L or R: every layer is mono). Knobs: FREQ, RESO, OSC2 DETUNE, LAYER MIX; with shift: SAMPLE RATE, and for the drop layer TUNE (ochre: -12..+12, a semitone a detent; shift + ochre click: a cent a detent), VOLUME (grey: -inf, -48..+24 dB before the voice line) and PLAY MODE (red: fwd, bwd, fwdbwd). Shift + grey click twice erases the drop layer and puts its values back to their starts. Clicks of the red knob go to EDIT (each layer's start and end), LOOP (each layer's loop start and end; shift + red click there sets each loop's crossfade) and back: pages of 256 frames, with shift single frames and the wave zoomed. Loops and layers kept with the sound (more values); the imported layers kept as files of its folder. OSC2 DETUNE 0-99 as the Mirage's (an offset on oscillator 2's frequency word, halved on the lowest keys); oscillator 2 starts 4-5 DOC frames after oscillator 1 and is strobed 2 us after it, as on the Mirage. Its page (v0.16): plain, the waves in the Illusions plugin's greys, the layer labels upright at the left, each layer's rate (and VOLUME, TUNE, PLAY MODE when set) inside its pane's top right, the values spread to the sides; in the middle a pixel-art metabolist building moving like an Escher model with six little people, its windows and halo lit by the notes; the page holds its picture and repaints only what changes. v0.15: SAMPLE RATE turned clockwise raises the rate; OUTPUT 0..+24 dB (main view: shift + red click, then the red knob); in LOOP the loop end zoomed shows the loop's join. v0.17: in INPUT (shift + blue click) the grey knob sets AUTO PAN (0 mono .. 100 the Mirage stereo circuit's places, each note on the next free place, from the Illusions plugin); shift + red click goes to EDIT, LOOP and back, a red click switches the red knob between OUTPUT (the start) and LAYER MIX (in LOOP: the fades). v0.18: in INPUT (now the advanced page) the red knob sets how much oscillator 2 modulates oscillator 1 (0 off .. 100) and shift + red click its type: ring, fm, am (the DOC's) or sync. v0.19: the modulation takes oscillator 2 at its layer's full scale, and FM swings oscillator 1 by up to 8 times oscillator 2's own frequency; the panes on a grey slab with the wave in the building's tones; the building moves only while the sound plays. v0.20: factory presets: a bundled sound carries a code in the hidden value \"preset\" and illusions gives the sound the preset's layers and values (carried in the pack) when it has none of its own; \"init\" renamed \"empty\". v0.21: KEYS (shift + red click to EDIT, then a red click): the two layers across the keyboard, an equal-power crossfade of 0..48 semitones centred on SPLIT (blue) plus an OFFSET (shift + ochre), each layer's octave (grey, red: -2..+2; v0.22: -4..+4), the note's place latched at its start; the modulation on, off or following the fade (grey click); a mini keyboard under layer 2 shows the zones. v0.22: a note's zone from the note heard (no longer from the glided pitch of its first block), OCT -4..+4, the keys being played lit white on the mini keyboard. v0.23: VEL/KEYS: the KEYS view holds four pages (keymap, vel mix, vel det, vel mod; shift + blue click: the next, a blue click: the page on or off, all can be on together); a vel page sets a velocity SPLIT and its XFADE on a 0..127 bar, vel mix crossfades the two layers by velocity (grey: the way), vel det / vel mod add a signed amount to OSC2 DETUNE / the modulation (grey), all worked out once at a note's start; keymap and vel mix multiply. v0.24: each vel page's red knob sets a return time (0 off, 1..127: 10 ms .. 9.5 s): after key-up vel mix glides to the other layer and vel det / vel mod back to the knob's own value (v0.23's velocity band dropped). v0.24 by Krikor. v0.27: the page's centre redrawn as flat line art in the pack thumbnail's style (1-pixel outlines on black in the same colours, no shading): in the middle a capsule tower after the Nakagin Capsule Tower (two cores, capsules with round portholes, rising and sinking forever), on the left halls of stacked trapezoids after the Kyoto International Conference Center (flipping in and out), a bridge with an endless stair, the A-frame and six little people; the portholes lit by the notes; still moving only while the sound plays. v0.28: the layer numbers flat at the left, the drop layer's in a box with \"drop\" upright under it; the mini keyboard on every main page (dimmed while layer 2 has no sample, \"2\" or \"2 drop\" at its left), its hint \"key/vel map\"; the centre one row higher. v0.29: the centre shows the sound's values (the set values; it still moves only while the sound plays): FREQ lights the neon sign イリュージョン on the bridge, RESO sends up to three rings from the tower's antenna, OSC2 DETUNE lights windows on the hall under the sign and rings on the pyramid in oscillator 2's lilac, LAYER MIX dims the capsule column of the layer it leans away from (rising = layer 1, sinking = layer 2), AUTO PAN lights the podium's line from the middle out, and the advanced page's modulation puts red marks on the right hall's ribs (x ring, - fm, | am, / sync); the scene rebalanced (block and pyramid left, the modulation hall right of the tower).",
   "name": "illusions",
-  "version": 19,
+  "version": 29,
   "interface": 1,
   "build": "build_illusions",
   "sources": [
@@ -64,6 +64,12 @@
             "low": 30,
             "high": 99,
             "start": 95
+          },
+          {
+            "name": "preset",
+            "low": 0,
+            "high": 32767,
+            "start": 0
           }
         ],
         "more": [
@@ -270,12 +276,160 @@
             "low": 0,
             "high": 3,
             "start": 0
+          },
+          {
+            "name": "keys",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "split",
+            "low": 0,
+            "high": 127,
+            "start": 60
+          },
+          {
+            "name": "xfade",
+            "low": 0,
+            "high": 48,
+            "start": 12
+          },
+          {
+            "name": "xfade offset",
+            "low": -24,
+            "high": 24,
+            "start": 0
+          },
+          {
+            "name": "oct 1",
+            "low": -4,
+            "high": 4,
+            "start": 0
+          },
+          {
+            "name": "oct 2",
+            "low": -4,
+            "high": 4,
+            "start": 0
+          },
+          {
+            "name": "keys mod",
+            "low": 0,
+            "high": 2,
+            "start": 0
+          },
+          {
+            "name": "vel mix on",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "vel mix split",
+            "low": 0,
+            "high": 127,
+            "start": 64
+          },
+          {
+            "name": "vel mix xfade",
+            "low": 0,
+            "high": 127,
+            "start": 32
+          },
+          {
+            "name": "vel mix way",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "vel mix return",
+            "low": 0,
+            "high": 127,
+            "start": 0
+          },
+          {
+            "name": "vel det on",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "vel det split",
+            "low": 0,
+            "high": 127,
+            "start": 64
+          },
+          {
+            "name": "vel det xfade",
+            "low": 0,
+            "high": 127,
+            "start": 32
+          },
+          {
+            "name": "vel det amount",
+            "low": -99,
+            "high": 99,
+            "start": 0
+          },
+          {
+            "name": "vel det return",
+            "low": 0,
+            "high": 127,
+            "start": 0
+          },
+          {
+            "name": "vel mod on",
+            "low": 0,
+            "high": 1,
+            "start": 0
+          },
+          {
+            "name": "vel mod split",
+            "low": 0,
+            "high": 127,
+            "start": 64
+          },
+          {
+            "name": "vel mod xfade",
+            "low": 0,
+            "high": 127,
+            "start": 32
+          },
+          {
+            "name": "vel mod amount",
+            "low": -100,
+            "high": 100,
+            "start": 0
+          },
+          {
+            "name": "vel mod return",
+            "low": 0,
+            "high": 127,
+            "start": 0
           }
         ],
         "sounds": [
           {
-            "name": "init",
-            "file": "init.json"
+            "name": "empty",
+            "file": "empty.json"
+          },
+          {
+            "name": "sine",
+            "file": "preset_sine.json"
+          },
+          {
+            "name": "fade pad",
+            "file": "preset_fade_pad.json"
+          },
+          {
+            "name": "ring pan",
+            "file": "preset_ring_pan.json"
+          },
+          {
+            "name": "saw loop",
+            "file": "preset_saw_loop.json"
           }
         ]
       },
@@ -284,6 +438,11 @@
         "name": "illusions",
         "bytes": 6422528,
         "align": 32
+      },
+      {
+        "kind": "notes",
+        "name": "illusions",
+        "note": "illusions_note"
       }
     ]
   },
