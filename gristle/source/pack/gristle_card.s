@@ -31,7 +31,7 @@ op1f_card_gristle_more:
 .global op1f_card_gristle
 .type op1f_card_gristle, STT_OBJECT
 op1f_card_gristle:
-    .long 0x44524143, 64, 10, 6
+    .long 0x44524143, 64, 10, 8
     .ascii "gristle"
     .fill 9, 1, 0
     .long gristle_frame
@@ -59,7 +59,7 @@ op1f_card_gristle_ask_0:
     .long gristle_shown
     .ascii "nitro"
     .fill 11, 1, 0
-    .long 80000
+    .long 60000
     .long 256
     .long 4
     .long gristle_process
@@ -87,7 +87,7 @@ op1f_card_gristle_ask_0:
     .long 1000
     .long 0
     .long 1
-    .long 8
+    .long 10
     .long op1f_card_gristle_ask_0_more
 .size op1f_card_gristle_ask_0, .-op1f_card_gristle_ask_0
 .global op1f_card_gristle_ask_0_more
@@ -132,6 +132,16 @@ op1f_card_gristle_ask_0_more:
     .fill 11, 1, 0
     .long 0
     .long 3
+    .long 0
+    .ascii "wide"
+    .fill 12, 1, 0
+    .long 0
+    .long 1
+    .long 0
+    .ascii "input"
+    .fill 11, 1, 0
+    .long 0
+    .long 2
     .long 0
 .size op1f_card_gristle_ask_0_more, .-op1f_card_gristle_ask_0_more
 .global op1f_card_gristle_ask_1

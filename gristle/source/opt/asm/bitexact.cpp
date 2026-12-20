@@ -1,4 +1,4 @@
-// bitexact.cpp (Gristleizer v0.1.5): renders the same blocks through two builds of gristle_dsp.h and compares every
+// bitexact.cpp (Gristleizer v0.1.5; v0.1.6: WIDE, the level cap's state in GzState): renders the same blocks through two builds of gristle_dsp.h and compares every
 // output sample and the whole GzState after every block.
 //   computer:  REF_H = v0.1.4's gristle_dsp.h, NEW_H = v0.1.5's (C): the refactor changed nothing
 //   simulator: REF_H = NEW_H = v0.1.5's, the second with GZ_ASM (gen_bfin.py's assembly linked): the assembly is the C
@@ -75,9 +75,10 @@ int main() {
         rv.wave = pick(WAVES, 4); rv.mode = pick(MODES, 2); rv.shape = ref_::GZ_SHAPE_FIXED; rv.drive = pick(DRIVES, 5);
         if ((cs & 7) == 3) rv.speed = (int)(below(8001u));
         if ((cs & 7) == 5) rv.bias = (int)(below(1001u));
+        rv.wide = (cs & 3) == 1 ? 1 : 0;                         // v0.1.6: SPEED's WIDE range in a quarter of the cases
         ref_::GzClock rc; rc.lock = (int)(below(3u)) == 0 ? 0 : 1; rc.div = (int)(below(7u)); rc.group = (int)(below(3u));
         rc.phase = (int)(below(4u)); rc.period = 30000000u + ((rnd() & 0xffffffu) << 2); rc.playing = (int)(rnd() & 1u);
-        rc.tape_ok = 1; rc.tape_place = below(1000000u); rc.notes = 0;
+        rc.notes = 0;                                            // v0.1.7: no tape place (BARS gone)
         if ((cs & 15) == 9) rc.period = 0;
         int type = (int)below(7u);
         rs.magic = 0; ns.magic = 0;
@@ -88,6 +89,7 @@ int main() {
                 rv.bias = (int)(below(1001u)); rv.speed = (int)(below(8001u));
                 if (rnd() & 1u) rv.wave = pick(WAVES, 4);
                 if ((rnd() & 3u) == 0) rc.lock = !rc.lock;
+                if ((rnd() & 7u) == 0) rv.wide = !rv.wide;          // v0.1.6
                 if (rnd() & 1u) rc.period = 30000000u + ((rnd() & 0xffffffu) << 2);
                 rc.div = (int)(below(7u));
             }
@@ -98,11 +100,11 @@ int main() {
                 int a = sig(type, 0, n + i), c = sig(type, 1, n + i);
                 lr[i] = ln[i] = a; rr[i] = rn[i] = c;
             }
-            n += fr; rc.tape_place += fr;
+            n += fr;
             nv.speed = rv.speed; nv.depth = rv.depth; nv.bias = rv.bias; nv.mix = rv.mix; nv.wave = rv.wave;
-            nv.mode = rv.mode; nv.shape = rv.shape; nv.drive = rv.drive;
+            nv.mode = rv.mode; nv.shape = rv.shape; nv.drive = rv.drive; nv.wide = rv.wide;
             new_::GzClock nc; nc.lock = rc.lock; nc.div = rc.div; nc.group = rc.group; nc.phase = rc.phase;
-            nc.period = rc.period; nc.playing = rc.playing; nc.tape_ok = rc.tape_ok; nc.tape_place = rc.tape_place; nc.notes = rc.notes;
+            nc.period = rc.period; nc.playing = rc.playing; nc.notes = rc.notes;
             ref_::gz_block_clock(&rs, lr, rr, fr, &rv, &rc);
             new_::gz_block_clock(&ns, ln, rn, fr, &nv, &nc);
             ++blocks; frames_all += fr;

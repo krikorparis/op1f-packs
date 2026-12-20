@@ -10,6 +10,7 @@
 //   - node X in VCF mode (op amp in its linear range): the FET's current is evaluated once at the prediction without
 //     it (it changes node X by at most 6 %), instead of a Newton solve;
 //   - the take-back of the gain is smoothed from block to block (20 ms);
+//   - v0.1.6: the level cap (not in the pedal): the wet held at most 9 dB over the dry (gz_cap_after);
 //   - v0.1.4: SHAPE is fixed where the triangle rises half its cycle (GZ_SHAPE_EVEN_V); and the LFO may be locked to
 //     the unit's tempo (GzClock): its ramp is then set from a phase that follows the clock (gz_lock_ramp) instead of
 //     being integrated, and IC3C, C7 and the control network after it run as before.
@@ -55,15 +56,20 @@ struct GzState {
     int lk_key;                // the division, group and clamp it was worked out for
     int lk_div;                // the division that plays (the one asked, or slower where the LFO cannot reach it)
     int lk_speed;              // the SPEED (0..8000) whose rate is nearest: the take-back's
-    int lk_play;               // the tape played at the last block
+    int lk_play;               // v0.1.7: no longer read or written (START gone); kept, the state's layout is the assembly's
     gz_u32 lk_notes;           // the notes begun, as last seen
+    // v0.1.6: the level cap (Krikor 2026-12-20): followers of the blocks' peaks (Q24 of full scale), and the cap
+    int cap_d, cap_w;          // the dry's, and the wet's without the cap
+    int cap_lg;                // the cap applied (log2 Q16, 0 or below): added to the take-back
 };
 
 // The values, in the effect's own numbers: speed 0..8000 (v0.1.1: eighths of v0.1's 0..1000 steps, interpolated), depth
 // 0..1000, bias 0..1000, mix 0..1000, wave 0..3, mode 0/1, shape 0..100, drive 0..1000. v0.1.3 (Krikor: no steps on an
 // analog machine): depth, mix and drive 0..1000 (were 0..100); the tables of 101 entries are read between their entries.
 // v0.1.4: shape GZ_SHAPE_FIXED (the pack's) is the fixed trimmer below; 0..100 is still read (the tests, the tools).
-struct GzValues { int speed, depth, bias, mix, wave, mode, shape, drive; };
+// v0.1.6: wide 1: SPEED's WIDE range (Krikor 2026-12-20, shift + blue click): our law with IC3A's current x 2.56, 0.04 ..
+// 99 Hz (the V3 Tabletop's top); 0: NORMAL, 0.01 .. 39 Hz as before. Last, so that older initialisers read NORMAL.
+struct GzValues { int speed, depth, bias, mix, wave, mode, shape, drive, wide; };
 enum { GZ_SHAPE_START = 53, GZ_DRIVE_START = 500, GZ_SHAPE_FIXED = -1 };
 // v0.1.4 (Krikor 2026-12-15: no SHAPE knob; fixed where rise and fall are 50 % each): the trimmer's share of Q2's base
 // where the pack's triangle rises for 50.000 % of its cycle at 0.81 Hz (test/shape_even.cpp; 86.26 on the old 0..100
@@ -95,6 +101,9 @@ static inline gz_u32 gz_umod(gz_u32 n, gz_u32 d) { return n - gz_udiv(n, d, 0) *
 
 // A 1001-entry SPEED table at speed 0..8000 (eighths of its steps), linear in between (v0.1.1, as v0.2).
 enum { GZ_SPEED_TOP = 8000 };
+// v0.1.6: the range's tables (NORMAL / WIDE)
+static inline const int* gz_up_tab(int wide) { return wide ? GZ_SPEED_UP_W : GZ_SPEED_UP; }
+static inline const int* gz_ac_tab(int wide) { return wide ? GZ_SPEED_AC_W : GZ_SPEED_AC; }
 static inline int gz_speed_tab(const int* t, int speed) {
     int s = gz_clamp(speed, 0, GZ_SPEED_TOP), i = s >> 3, f = s & 7;
     if (i >= 1000) return t[1000];
@@ -219,7 +228,7 @@ static inline int gz_table1(const int* t, int n, int pos_q8) {   // a 1-D table 
 // v0.1.4: at `speed` (the knob's, or the locked rate's nearest).
 static inline int gz_back_lg(const GzValues* v, int speed) {
     int w = gz_clamp(v->wave, 0, 3), b = gz_clamp(v->bias, 0, 1000);
-    int low = GZ_LFO_MEAN[w] + gz_mul30(GZ_LFO_MIN[w] - GZ_LFO_MEAN[w], gz_speed_tab(GZ_SPEED_AC, speed));
+    int low = GZ_LFO_MEAN[w] + gz_mul30(GZ_LFO_MIN[w] - GZ_LFO_MEAN[w], gz_speed_tab(gz_ac_tab(v->wide), speed));
     int vw = gz_mul30(low, gz_table1(GZ_DEPTH_D, 101, gz_pos1000(gz_clamp(v->depth, 0, 1000))));
     int vg = GZ_BIAS_DC[b] + gz_mul30(vw, GZ_BIAS_WD[b]) + GZ_VD1;
     int pos = gz_clamp(vg + (6 << 24), 0, 13 << 23) >> 11;      // 1/32 V steps from -6 V, Q8
@@ -250,6 +259,41 @@ static inline void gz_start(GzState* s, const GzValues* v) {
     s->peak = 0; s->clip = 0;
     s->lk_on = 0; s->lk_ph = 0; s->lk_n = 0; s->lk_rise = 0; s->lk_up = 0; s->lk_fall = 0; s->lk_period = 0; s->lk_key = -1;
     s->lk_div = -1; s->lk_speed = 0; s->lk_play = 0; s->lk_notes = 0;
+    s->cap_d = s->cap_w = 0; s->cap_lg = 0;
+}
+
+// v0.1.6: log2(x) in Q16 for x >= 1 (0 for 0): the top bit's place by halves, then GZ_LOG2 between its entries.
+static inline int gz_log2q16(gz_u32 x) {
+    if (!x) return 0;
+    int e = 16;
+    if (x >= (1u << 16)) { x >>= 8; e += 8; if (x >= (1u << 16)) { x >>= 8; e += 8; } }
+    else { if (x < (1u << 8)) { x <<= 8; e -= 8; } }
+    if (x >= (1u << 16)) { x >>= 4; e += 4; } else if (x < (1u << 12)) { x <<= 4; e -= 4; }
+    if (x >= (1u << 16)) { x >>= 2; e += 2; } else if (x < (1u << 14)) { x <<= 2; e -= 2; }
+    if (x >= (1u << 16)) { x >>= 1; e += 1; } else if (x < (1u << 15)) { x <<= 1; e -= 1; }
+    if (x >= (1u << 16)) { x >>= 1; e += 1; }
+    // x in 2^15 .. 2^16 - 1: x / 2^15 = 1 + m / 2^15, e the whole part
+    int m = (int)x - 32768, i = m >> 7, f = m & 127;
+    return ((e - 1) << 16) + GZ_LOG2[i] + (((GZ_LOG2[i + 1] - GZ_LOG2[i]) * f) >> 7);
+}
+
+// v0.1.6 (Krikor 2026-12-20: the effect must never bring very high levels): after a block, its dry peak `pkd` and its
+// wet peak `pkw` (Q24 of full scale; the wet after the take-back and the cap, the cap's gain taken off again) move two
+// followers (attack 10 ms, release 200 ms, a block at a time) and set the cap for the next block: the wet's follower at
+// most GZ_CAP_LG over the dry's, the gain only ever down. While the dry's follower is below -60 dBFS the cap stays.
+static inline void gz_cap_after(GzState* s, int pkd, int pkw) {
+    int unc = pkw;
+    if (s->cap_lg < 0) {                                           // the wet as it would be without the cap
+        int mant, shift;
+        gz_exp2(-s->cap_lg, &mant, &shift);                        // shift >= 1
+        int m = gz_mulq15(pkw, mant >> 15);
+        unc = shift >= 6 || m > ((1 << 30) >> shift) ? (1 << 30) : m << shift;
+    }
+    s->cap_d += gz_mulq15(pkd - s->cap_d, pkd > s->cap_d ? GZ_CAP_ATT15 : GZ_CAP_REL15);
+    s->cap_w += gz_mulq15(unc - s->cap_w, unc > s->cap_w ? GZ_CAP_ATT15 : GZ_CAP_REL15);
+    if (s->cap_d < GZ_CAP_FLOOR) return;
+    int over = gz_log2q16((gz_u32)s->cap_w) - gz_log2q16((gz_u32)s->cap_d) - GZ_CAP_LG;
+    s->cap_lg = over > 0 ? -over : 0;
 }
 
 // The output soft clipper (not in the pedal), Q24 of full scale: linear to 0.875, then a tanh knee of 0.125.
@@ -382,20 +426,20 @@ static inline int gz_scale(int y, int mant, int shift) {
 // ---------------------------------------------------------------- v0.1.4: the LFO locked to the unit's tempo
 // (Krikor 2026-12-15). A click of the blue knob locks it; SPEED's steps are then divisions, slow to fast: 1 bar (4 beats),
 // 1/2, 1/4, 1/8, 1/16, 1/32, 1/64; each in three groups, normal, dotted (x 3/2) and triplet (x 2/3). A division the LFO
-// cannot reach (faster than its 39 Hz) plays the next slower one of its group. The phase runs free, or is set back to
-// the cycle's start (the ramp at its lowest) when the tape starts (START), follows the tape's place so that the cycles
-// fall on the tape's grid from its first frame at a steady tempo (BARS), or is set back at each note begun (NOTE).
+// cannot reach (faster than its 39 Hz; v0.1.6: 99 Hz in WIDE) plays the next slower one of its group. The phase runs free, or is set back to
+// the cycle's start (the ramp at its lowest) at each note begun (NOTE). v0.1.7 (Krikor 2026-12-20): only FREE and NOTE;
+// START (1, the tape's start) and BARS (2, the tape's grid) are gone and a sound saved with them reads FREE. The stored
+// value keeps its range 0..3 (more values are raw), so that a sound saved with NOTE (3) keeps it.
 enum { GZ_DIVS = 7, GZ_GROUPS = 3, GZ_PHASES = 4,
        GZ_GROUP_NORMAL = 0, GZ_GROUP_DOTTED = 1, GZ_GROUP_TRIPLET = 2,
-       GZ_PHASE_FREE = 0, GZ_PHASE_START = 1, GZ_PHASE_BARS = 2, GZ_PHASE_NOTE = 3, GZ_DIV_START = 2 };
+       GZ_PHASE_FREE = 0, GZ_PHASE_NOTE = 3, GZ_DIV_START = 2 };   // 1, 2: v0.1.4 .. v0.1.6's START, BARS, now FREE
 // What the card hands the sound about the clock, once a block.
 //   lock      1: locked; div 0..6 (1 bar .. 1/64), group, phase as above
 //   period    the effect block's: a 96th of a beat in samples x 2^18; 0: no tempo (the LFO then runs free)
-//   playing   the tape plays
-//   tape_ok   tape_place holds the tape's place (frames, the first of this block), the tape moving forward at its
-//             normal speed (BARS only)
+//   playing   the tape plays (v0.1.7: not read by the sound; kept for the harnesses' cases)
 //   notes     a count of the notes begun on this place's instrument (NOTE: a change sets the phase back)
-struct GzClock { int lock, div, group, phase; gz_u32 period; int playing, tape_ok; gz_u32 tape_place, notes; };
+// (v0.1.7: tape_ok and tape_place, BARS's, are gone.)
+struct GzClock { int lock, div, group, phase; gz_u32 period; int playing; gz_u32 notes; };
 
 // A cycle of `n` samples (Q8): the ramp's rise a sample, and the rising part's length (Q8), as IC3A would make it: the
 // ramp rises over the span at `up` and falls back at GZ_RESET - up. Two corrections from the rise alone.
@@ -409,10 +453,10 @@ static inline void gz_lock_cycle(gz_u32 n, int* up_out, gz_u32* rise_out) {
     *up_out = (int)(up ? up : 1u);
     *rise_out = n - tr;
 }
-// The cycle (samples, Q8) at the LFO's top rate (SPEED 8000): no locked division may be shorter.
-static inline gz_u32 gz_lock_shortest(void) {
+// The cycle (samples, Q8) at the LFO's top rate (SPEED 8000; v0.1.6: of the range): no locked division may be shorter.
+static inline gz_u32 gz_lock_shortest(int wide) {
     const gz_u32 span = (gz_u32)(GZ_THR_UP - GZ_THR_DN);
-    gz_u32 up = (gz_u32)GZ_SPEED_UP[1000];
+    gz_u32 up = (gz_u32)gz_up_tab(wide)[1000];
     return gz_udiv(span, up, 8) + gz_udiv(span, (gz_u32)GZ_RESET - up, 8);
 }
 // A division's cycle (samples, Q8) at `period`: a beat is (period x 3) >> 13 samples, a bar four of them.
@@ -424,31 +468,34 @@ static inline gz_u32 gz_lock_len(gz_u32 period, int div, int group) {
     return n;
 }
 // The division that plays: `div`, or the next slower of its group while the LFO cannot reach it.
-static inline int gz_lock_div(gz_u32 period, int div, int group) {
-    gz_u32 least = gz_lock_shortest();
+static inline int gz_lock_div(gz_u32 period, int div, int group, int wide) {
+    gz_u32 least = gz_lock_shortest(wide);
     div = gz_clamp(div, 0, GZ_DIVS - 1);
     while (div > 0 && gz_lock_len(period, div, group) < least) --div;
     return div;
 }
 // The SPEED (0..8000) whose rise a sample is nearest `up` (GZ_SPEED_UP rises with SPEED): the take-back's.
-static inline int gz_speed_of_up(int up) {
+// v0.1.6: on the range's table.
+static inline int gz_speed_of_up(int up, int wide) {
+    const int* t = gz_up_tab(wide);
     int lo = 0, hi = 1000;
-    if (up <= GZ_SPEED_UP[0]) return 0;
-    if (up >= GZ_SPEED_UP[1000]) return GZ_SPEED_TOP;
-    while (hi - lo > 1) { int m = (lo + hi) >> 1; if (GZ_SPEED_UP[m] <= up) lo = m; else hi = m; }
-    int d = GZ_SPEED_UP[hi] - GZ_SPEED_UP[lo];
-    return (lo << 3) + (int)gz_udiv((gz_u32)(up - GZ_SPEED_UP[lo]), (gz_u32)d, 3);
+    if (up <= t[0]) return 0;
+    if (up >= t[1000]) return GZ_SPEED_TOP;
+    while (hi - lo > 1) { int m = (lo + hi) >> 1; if (t[m] <= up) lo = m; else hi = m; }
+    int d = t[hi] - t[lo];
+    return (lo << 3) + (int)gz_udiv((gz_u32)(up - t[lo]), (gz_u32)d, 3);
 }
 
 // The block's clock: works the cycle out again when the tempo or the division changed (keeping the phase's share of
 // the cycle), takes the phase from the free ramp when the lock begins, and sets it back as the phase mode says.
 // Answers 1 when the LFO is locked for this block.
-static inline int gz_lock_block(GzState* s, const GzClock* c) {
+// v0.1.6: `wide`, the SPEED range: its top rate decides which divisions the LFO reaches.
+static inline int gz_lock_block(GzState* s, const GzClock* c, int wide) {
     if (!c || !c->lock || c->period == 0) { s->lk_on = 0; s->lk_div = -1; return 0; }
     int group = gz_clamp(c->group, 0, GZ_GROUPS - 1);
-    int key = gz_clamp(c->div, 0, GZ_DIVS - 1) | (group << 4);
+    int key = gz_clamp(c->div, 0, GZ_DIVS - 1) | (group << 4) | ((wide ? 1 : 0) << 8);
     if (!s->lk_on || key != s->lk_key || c->period != s->lk_period) {
-        int div = gz_lock_div(c->period, c->div, group);
+        int div = gz_lock_div(c->period, c->div, group, wide);
         gz_u32 n = gz_lock_len(c->period, div, group), rise;
         int up;
         gz_lock_cycle(n, &up, &rise);
@@ -460,21 +507,16 @@ static inline int gz_lock_block(GzState* s, const GzClock* c) {
             gz_u32 a = (gz_u32)(gz_clamp(s->ramp, GZ_THR_DN, GZ_THR_UP) - GZ_THR_DN);
             gz_u32 fall = (gz_u32)GZ_RESET - (gz_u32)up;
             s->lk_ph = !s->hi ? gz_udiv(a, (gz_u32)up, 8) : rise + gz_udiv(span - a, fall, 8);
-            s->lk_play = c->playing; s->lk_notes = c->notes;
+            s->lk_notes = c->notes;
         }
         if (s->lk_ph >= n) s->lk_ph = 0;
         s->lk_n = n; s->lk_rise = rise; s->lk_up = up; s->lk_fall = GZ_RESET - up;
-        s->lk_period = c->period; s->lk_key = key; s->lk_div = div; s->lk_speed = gz_speed_of_up(up);
+        s->lk_period = c->period; s->lk_key = key; s->lk_div = div; s->lk_speed = gz_speed_of_up(up, wide);
         s->lk_on = 1;
     }
-    int phase = gz_clamp(c->phase, 0, GZ_PHASES - 1);
     // (the phase is the block's first sample's: each step moves it on 4 samples and sets the ramp there)
-    if (phase == GZ_PHASE_START && c->playing && !s->lk_play) s->lk_ph = 0;
-    else if (phase == GZ_PHASE_BARS && c->playing && c->tape_ok) {
-        gz_u32 p = c->tape_place > 16000000u ? 16000000u : c->tape_place;     // the tape is 15,876,000 frames
-        s->lk_ph = gz_umod(p << 8, s->lk_n);                       // under 2^32: 16,000,000 x 256
-    } else if (phase == GZ_PHASE_NOTE && c->notes != s->lk_notes) s->lk_ph = 0;
-    s->lk_play = c->playing; s->lk_notes = c->notes;
+    if (c->phase == GZ_PHASE_NOTE && c->notes != s->lk_notes) s->lk_ph = 0;     // v0.1.7: any other value is FREE
+    s->lk_notes = c->notes;
     return 1;
 }
 
@@ -515,13 +557,14 @@ struct GzLoop {
     int up, wave, vshp, wv, dec, dd, vb, kb4;   // 84 .. 112: the LFO's
     const int* k;              // 116: the assembly's constants (GZ_ASM_K)
     const int* tanh; const int* softplus; const int* tri;   // 120, 124, 128
+    int pkd;                   // 132: v0.1.6, out: the dry's peak (the level cap)
 };
 
 static inline void gz_frames_c(GzState* s, GzLoop* a, int mode) {
     int* left = a->left; int* right = a->right;
     gz_u32 frames = (gz_u32)a->frames;
     int vgc = a->vgc, vgc_step = a->vgc_step, mix = a->mix, mix_step = a->mix_step, vfs15 = a->vfs15, vfs_step = a->vfs_step;
-    int mant = a->mant, shift = a->shift, pk = a->pk, past = a->past;
+    int mant = a->mant, shift = a->shift, pk = a->pk, past = a->past, pkd = a->pkd;
     int up = a->up, wave = a->wave, vshp = a->vshp, wv = a->wv, dec = a->dec, dd = a->dd, vb = a->vb, kb4 = a->kb4;
     for (gz_u32 k = 0; k < frames; ++k) {
         if ((k & 3) == 0) {                                        // the LFO's step; the gate moves on in between
@@ -532,6 +575,8 @@ static inline void gz_frames_c(GzState* s, GzLoop* a, int mode) {
         for (int c = 0; c < 2; ++c) {
             int* buf = c ? right : left;
             int x = buf[k] >> 7;                                   // Q24 of full scale
+            int ax = x < 0 ? -x : x;                               // v0.1.6: the dry's peak (the level cap)
+            if (ax > pkd) pkd = ax;
             int vin = gz_mulq15(x, vfs15) * 4;
             int yd = gz_audio(&s->ch[c], vin, c ? vgc - GZ_MISMATCH : vgc, mode, &past);
             int y = gz_scale(yd, mant, shift);
@@ -543,7 +588,7 @@ static inline void gz_frames_c(GzState* s, GzLoop* a, int mode) {
         mix += mix_step;
         vfs15 += vfs_step;
     }
-    a->vgc = vgc; a->vgc_step = vgc_step; a->mix = mix; a->vfs15 = vfs15; a->pk = pk; a->past = past;
+    a->vgc = vgc; a->vgc_step = vgc_step; a->mix = mix; a->vfs15 = vfs15; a->pk = pk; a->past = past; a->pkd = pkd;
 }
 
 #if defined(GZ_ASM)
@@ -558,7 +603,8 @@ static_assert(GZ_AT(GzLoop, vgc) == 0 && GZ_AT(GzLoop, vgc_step) == 4 && GZ_AT(G
               && GZ_AT(GzLoop, right) == 64 && GZ_AT(GzLoop, frames) == 68 && GZ_AT(GzLoop, locked) == 72 && GZ_AT(GzLoop, up) == 84
               && GZ_AT(GzLoop, wave) == 88 && GZ_AT(GzLoop, vshp) == 92 && GZ_AT(GzLoop, wv) == 96 && GZ_AT(GzLoop, dec) == 100
               && GZ_AT(GzLoop, dd) == 104 && GZ_AT(GzLoop, vb) == 108 && GZ_AT(GzLoop, kb4) == 112 && GZ_AT(GzLoop, k) == 116
-              && GZ_AT(GzLoop, tanh) == 120 && GZ_AT(GzLoop, softplus) == 124 && GZ_AT(GzLoop, tri) == 128, "GzLoop as gen_bfin.py has it");
+              && GZ_AT(GzLoop, tanh) == 120 && GZ_AT(GzLoop, softplus) == 124 && GZ_AT(GzLoop, tri) == 128
+              && GZ_AT(GzLoop, pkd) == 132, "GzLoop as gen_bfin.py has it");
 static_assert(GZ_AT(GzState, ch) == 4 && sizeof(GzChan) == 24 && GZ_AT(GzChan, hp_x1) == 0 && GZ_AT(GzChan, hp_y1) == 4
               && GZ_AT(GzChan, s3) == 8 && GZ_AT(GzChan, s2) == 12 && GZ_AT(GzChan, dc_x1) == 16 && GZ_AT(GzChan, dc_y1) == 20
               && GZ_AT(GzState, ramp) == 52 && GZ_AT(GzState, hi) == 56 && GZ_AT(GzState, tri) == 60 && GZ_AT(GzState, cy) == 64
@@ -568,13 +614,36 @@ static_assert(sizeof(GZ_ASM_K) == 216, "GZ_ASM_K as gen_bfin.py has it");
 #undef GZ_AT
 #endif
 
+// v0.1.6 (Krikor 2026-12-20, the INPUT modes, as The Ring's v0.13): the unit's live input (`ext`, 64 frames interleaved
+// L/R, Q1.31) in the place's own sound's place (add 0), or added to it with saturation (add 1). Before the block.
+static inline int gz_sat_add(int a, int b) {
+    int s = (int)((gz_u32)a + (gz_u32)b);
+    if (((a ^ s) & (b ^ s)) < 0) s = a < 0 ? (int)0x80000000u : 0x7fffffff;
+    return s;
+}
+struct GzTakeArgs { int* left; int* right; const int* ext; gz_u32 frames; gz_u32 add; };   // gz_take_bfin's
+static inline void gz_take_input_c(int* left, int* right, const int* ext, gz_u32 frames, int add) {
+    if (add) for (gz_u32 k = 0; k < frames; ++k) { left[k] = gz_sat_add(left[k], ext[2 * k]); right[k] = gz_sat_add(right[k], ext[2 * k + 1]); }
+    else for (gz_u32 k = 0; k < frames; ++k) { left[k] = ext[2 * k]; right[k] = ext[2 * k + 1]; }
+}
+#if defined(GZ_ASM)
+extern "C" void gz_take_bfin(GzTakeArgs* a);
+#endif
+static inline void gz_take_input(int* left, int* right, const int* ext, gz_u32 frames, int add) {
+#if defined(GZ_ASM)
+    if (frames) { GzTakeArgs a; a.left = left; a.right = right; a.ext = ext; a.frames = frames; a.add = (gz_u32)(add != 0);
+                  gz_take_bfin(&a); return; }
+#endif
+    gz_take_input_c(left, right, ext, frames, add);
+}
+
 // One block of up to 64 frames of Q1.31 stereo audio, in place. v0.1.4: with the clock (0: none, the LFO free).
 static inline void gz_block_clock(GzState* s, int* left, int* right, gz_u32 frames, const GzValues* v, const GzClock* clk) {
     if (s->magic != (gz_u32)GZ_MAGIC) gz_start(s, v);
     if (frames > (gz_u32)GZ_FRAMES) frames = GZ_FRAMES;
     int wave = gz_clamp(v->wave, 0, 3), mode = v->mode ? GZ_MODE_VCF : GZ_MODE_VCA;
-    int up = gz_speed_tab(GZ_SPEED_UP, v->speed);
-    int locked = gz_lock_block(s, clk);
+    int up = gz_speed_tab(gz_up_tab(v->wide), v->speed);
+    int locked = gz_lock_block(s, clk, v->wide);
     int b = gz_clamp(v->bias, 0, 1000), dp = gz_pos1000(gz_clamp(v->depth, 0, 1000));
     int vb = GZ_BIAS_V[b], kb = GZ_BIAS_K[b], dd = gz_table1(GZ_DEPTH_D, 101, dp);
     int vshp = gz_shape_v(v->shape);
@@ -584,13 +653,13 @@ static inline void gz_block_clock(GzState* s, int* left, int* right, gz_u32 fram
     int lg_to = gz_out_lg_at(v, locked ? s->lk_speed : v->speed);
     s->out_lg += (lg_to - s->out_lg) >> 2;
     int mant, shift;
-    gz_exp2(s->out_lg, &mant, &shift);
+    gz_exp2(s->out_lg + s->cap_lg, &mant, &shift);                // v0.1.6: and the level cap
     int mix_to = gz_q15_1000(gz_clamp(v->mix, 0, 1000)), mix = s->mix, mix_step = (mix_to - mix) >> 6;
 
     GzLoop a;
     a.left = left; a.right = right; a.frames = (int)frames; a.locked = locked;
     a.vgc = s->vg; a.vgc_step = 0; a.mix = mix; a.mix_step = mix_step; a.vfs15 = vfs15; a.vfs_step = vfs_step;
-    a.mant = mant; a.shift = shift; a.pk = 0; a.past = 0;
+    a.mant = mant; a.shift = shift; a.pk = 0; a.past = 0; a.pkd = 0;
     a.up = up; a.wave = wave; a.vshp = vshp; a.wv = gz_table1(GZ_DEPTH_WV, 101, dp); a.dec = gz_table1(GZ_DEPTH_DEC, 101, dp);
     a.dd = dd; a.vb = vb; a.kb4 = 4 * kb;
     // gz_scale as the assembly does it: m clamped to +/-lim, then shifted (left by shift, or right by -shift)
@@ -606,6 +675,7 @@ static inline void gz_block_clock(GzState* s, int* left, int* right, gz_u32 fram
     s->mix = mix_to;
     s->vfs = vfs_to;
     s->peak = a.pk >> 9;
+    gz_cap_after(s, a.pkd, a.pk);                                  // v0.1.6
     s->clip = a.past;
     s->led = (s->ramp >> 4) > GZ_LED_ON;
     s->vg = a.vgc;
@@ -616,7 +686,7 @@ static inline void gz_block(GzState* s, int* left, int* right, gz_u32 frames, co
 }
 
 // The page's numbers: the LFO's rate in hundredths of a hertz.
-static inline int gz_rate_hz100(int speed) { return gz_speed_tab(GZ_SPEED_HZ100, speed); }
+static inline int gz_rate_hz100(int speed, int wide) { return gz_speed_tab(wide ? GZ_SPEED_HZ100_W : GZ_SPEED_HZ100, speed); }
 
 // v0.1.4, the page's "BIAS clean" (shift + a click of grey, Krikor 2026-12-15): the BIAS (0..1000) that sets the
 // middle of the gate control's swing (the wave's highest and lowest at the DEPTH pot, as the control network passes
@@ -624,7 +694,7 @@ static inline int gz_rate_hz100(int speed) { return gz_speed_tab(GZ_SPEED_HZ100,
 // (GZ_VTO, -3.0 V) to fully open (0 V). The step at the triangle's reset stays: BIAS only moves the swing.
 enum { GZ_GATE_CLEAN = GZ_VTO >> 1 };                     // -1.5 V
 static inline int gz_gate_mid(const GzValues* v, int speed, int b) {
-    int w = gz_clamp(v->wave, 0, 3), ac = gz_speed_tab(GZ_SPEED_AC, speed);
+    int w = gz_clamp(v->wave, 0, 3), ac = gz_speed_tab(gz_ac_tab(v->wide), speed);
     int lo = GZ_LFO_MEAN[w] + gz_mul30(GZ_LFO_MIN[w] - GZ_LFO_MEAN[w], ac);
     int hi = GZ_LFO_MEAN[w] + gz_mul30(GZ_LFO_MAX[w] - GZ_LFO_MEAN[w], ac);
     int vw = gz_mul30((lo >> 1) + (hi >> 1), gz_table1(GZ_DEPTH_D, 101, gz_pos1000(gz_clamp(v->depth, 0, 1000))));

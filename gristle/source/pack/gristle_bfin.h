@@ -1,11 +1,12 @@
-// gristle_bfin.h (v0.1.5): written by opt/asm/gen_bfin.py, do not edit by hand. The frames of gz_block_clock by hand in
+// gristle_bfin.h (v0.1.6): written by opt/asm/gen_bfin.py, do not edit by hand. The frames of gz_block_clock by hand in
 // Blackfin assembly, bit for bit gz_frames_c of gristle_dsp.h: gz_frames_vca, gz_frames_vcf (each frame, left and right,
-// from DRIVE's level to the output clipper) and the LFO's step every 4 frames. Proved in the GNU Blackfin simulator
+// from DRIVE's level to the output clipper; v0.1.6: the dry's peak for the level cap) and the LFO's step every 4 frames;
+// v0.1.6: gz_take_bfin (the INPUT modes). Proved in the GNU Blackfin simulator
 // against the C (opt/asm/bitexact.cpp, fuzz.cpp). Included once, by gristle.cpp.
 #pragma once
 #if defined(__bfin__)
 __asm__(R"GZ(
-	/* gristle_bfin (Gristleizer v0.1.5): written by opt/asm/gen_bfin.py, do not edit by hand. */
+	/* gristle_bfin (Gristleizer v0.1.6): written by opt/asm/gen_bfin.py, do not edit by hand. */
 .pushsection .text
 	/* gz_frames_vca: written by gen_bfin.py. R0: GzState*, R1: GzLoop*. */
 .align 4
@@ -104,6 +105,10 @@ _gz_frames_vca:
 	R7 = [I0];
 	R6 = [P5 + 16];
 	R7 = R7 >>> 7;
+	R1 = [P5 + 132];
+	R0 = ABS R7;
+	R1 = MAX (R1, R0);
+	[P5 + 132] = R1;
 	R1 = R7.H * R6.L (M), R0 = R7.L * R6.L (FU);
 	R0 = R0 >> 15;
 	R1 = R1 + R1 (NS) || R6 = [P3 + 16] || NOP;
@@ -538,6 +543,10 @@ _gz_frames_vcf:
 	R7 = [I0];
 	R6 = [P5 + 16];
 	R7 = R7 >>> 7;
+	R1 = [P5 + 132];
+	R0 = ABS R7;
+	R1 = MAX (R1, R0);
+	[P5 + 132] = R1;
 	R1 = R7.H * R6.L (M), R0 = R7.L * R6.L (FU);
 	R0 = R0 >> 15;
 	R1 = R1 + R1 (NS) || R6 = [P3 + 16] || NOP;
@@ -1297,6 +1306,46 @@ _gz_frames_vcf:
 	R0 = [P3 + 208];
 	R0 = R0 + R4;
 	RTS;
+.popsection
+/* gz_take_bfin (v0.1.6): written by gen_bfin.py. gz_take_input_c bit for bit. R0: GzTakeArgs*. */
+.pushsection .text
+.align 4
+.global _gz_take_bfin
+.type _gz_take_bfin, STT_FUNC
+_gz_take_bfin:
+	[--SP] = (R7:4, P5:3);
+	P4 = R0;
+	P1 = [P4 + 0];
+	P2 = [P4 + 4];
+	P0 = [P4 + 8];
+	P5 = [P4 + 12];
+	R3 = [P4 + 16];
+	CC = R3 == 0;
+	IF CC JUMP .Ltk0;
+	LSETUP (.Ltab, .Ltae) LC0 = P5;
+.Ltab:
+	R0 = [P0++];
+	R1 = [P0++];
+	R2 = [P1];
+	R3 = [P2];
+	R0 = R0 + R2 (S);
+	R1 = R1 + R3 (S);
+	[P1++] = R0;
+.Ltae:
+	[P2++] = R1;
+	JUMP .Ltkd;
+.Ltk0:
+	LSETUP (.Ltcb, .Ltce) LC0 = P5;
+.Ltcb:
+	R0 = [P0++];
+	R1 = [P0++];
+	[P1++] = R0;
+.Ltce:
+	[P2++] = R1;
+.Ltkd:
+	(R7:4, P5:3) = [SP++];
+	RTS;
+.size _gz_take_bfin, .-_gz_take_bfin
 .popsection
 )GZ");
 #endif

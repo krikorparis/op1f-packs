@@ -1,10 +1,11 @@
-# gen_bfin.py (Gristleizer v0.1.5): writes the frame loop of gz_block_clock in hand-written Blackfin assembly, bit for
+# gen_bfin.py (Gristleizer v0.1.5; v0.1.6: the dry's peak for the level cap, gz_take_bfin): writes the frame loop of gz_block_clock in hand-written Blackfin assembly, bit for
 # bit gz_frames_c of gristle_dsp.h (the C stays the reference):
 #   gz_frames_vca  the frames of a block in VCA mode: the LFO's step every 4 frames, then each frame, left and right:
 #                  DRIVE's level, C1/R1, IC2A x11 and its rails, node X (gz_ratio), IC2B, the DC blocker, the
 #                  take-back (gz_scale), the peak, MIX, the output clipper
 #   gz_frames_vcf  the same with the multiple-feedback band-pass and the FET (gz_fet, one correction) in node X's place
 #   .Lgz_lfo       (local) gz_lfo_step or gz_lock_step, then gz_lfo_after: the gate control in R0
+#   gz_take_bfin   v0.1.6: gz_take_input_c (the live input in the place's sound's place, or added with saturation)
 #   .Lch_vca/vcf   (local) one channel of one frame; the frame loop calls it for the left and the right channel (both
 #                  written out would not fit a hardware loop's 2046 bytes: INLINE below, check_loops.py)
 # python3 gen_bfin.py <out.s> [<out.h>] [--nopack] [--fault=N]: the .s for the simulator's tests, the .h for
@@ -22,7 +23,7 @@ import sys
 VGC, VSTEP, MIX, MSTEP, VFS, FSTEP, MANT15, LIM, NLIM, SHA, PK, PAST = 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44
 RATIO, RATIO_LO, ONE15, LEFT, RIGHT, FRAMES, LOCKED = 48, 52, 56, 60, 64, 68, 72
 UP, WAVE, VSHP, WV, DEC, DD, VB, KB4 = 84, 88, 92, 96, 100, 104, 108, 112
-KPTR, TANH, SOFTPLUS, TRI = 116, 120, 124, 128
+KPTR, TANH, SOFTPLUS, TRI, PKD = 116, 120, 124, 128, 132   # v0.1.6: PKD, the dry's peak (out)
 # GZ_ASM_K: offsets (the first 16 words reach a parallel slot)
 K = dict(HIK=0, LOK=4, V4=8, NV4=12, HP=16, M1=20, CLIP=24, NCLIP=28, Y29=32, NY29=36, ZERO=40, NV=44, ND25=48,
          NV10Q27=52, NV5Q27=56, NV24=60, MIS=64, T2=68, T3=72,
@@ -285,6 +286,8 @@ def channel(c, mode, blocks):
     e(f"R7 = [{ib}];")
     e(f"R6 = [P5 + {VFS}];")
     e("R7 = R7 >>> 7;")                                          # x
+    e(f"R1 = [P5 + {PKD}];")                                     # v0.1.6: the dry's peak (the level cap)
+    e("R0 = ABS R7;"); ef(17, "R1 = MAX (R1, R0);", "R1 = R0;"); e(f"[P5 + {PKD}] = R1;")
     mulq15("R0", "R7", "R6.L", "R1", "R0"); e("R0 = R0 << 2;")  # vin
     e(f"R2 = [P4 + {oo + C_HPX}];"); e(f"R3 = [P4 + {oo + C_HPY}];"); k("R6", "HP")
     e(f"[P4 + {oo + C_HPX}] = R0;")
@@ -585,7 +588,7 @@ def pack(lines):
         res.append(t if (t.endswith(":") or t.startswith(".")) else "\t" + t)
     return res
 
-e("/* gristle_bfin (Gristleizer v0.1.5): written by opt/asm/gen_bfin.py, do not edit by hand. */")
+e("/* gristle_bfin (Gristleizer v0.1.6): written by opt/asm/gen_bfin.py, do not edit by hand. */")
 e(".pushsection .text")
 frames("vca")
 frames("vcf")
@@ -595,12 +598,27 @@ lfo()
 e(".popsection")
 out = pack(out) if "--nopack" not in sys.argv else out
 sys.argv = [a for a in sys.argv if a != "--nopack"]
+# v0.1.6: gz_take_bfin, gz_take_input_c bit for bit (The Ring's rm_take_bfin, v0.13): R0 a GzTakeArgs* (left 0, right 4,
+# ext 8, frames 12 (> 0), add 16). Saturating adds (S) as gz_sat_add. Not packed (its loads move their pointers).
+TAKE = [
+    "/* gz_take_bfin (v0.1.6): written by gen_bfin.py. gz_take_input_c bit for bit. R0: GzTakeArgs*. */",
+    ".pushsection .text", ".align 4", ".global _gz_take_bfin", ".type _gz_take_bfin, STT_FUNC", "_gz_take_bfin:",
+    "\t[--SP] = (R7:4, P5:3);", "\tP4 = R0;", "\tP1 = [P4 + 0];", "\tP2 = [P4 + 4];", "\tP0 = [P4 + 8];", "\tP5 = [P4 + 12];",
+    "\tR3 = [P4 + 16];", "\tCC = R3 == 0;", "\tIF CC JUMP .Ltk0;",
+    "\tLSETUP (.Ltab, .Ltae) LC0 = P5;", ".Ltab:", "\tR0 = [P0++];", "\tR1 = [P0++];", "\tR2 = [P1];", "\tR3 = [P2];",
+    "\t" + ("R0 = R0 + R2 (NS);" if FAULT[0] == 18 else "R0 = R0 + R2 (S);"), "\tR1 = R1 + R3 (S);", "\t[P1++] = R0;", ".Ltae:",
+    "\t[P2++] = R1;", "\tJUMP .Ltkd;",
+    ".Ltk0:", "\tLSETUP (.Ltcb, .Ltce) LC0 = P5;", ".Ltcb:", "\tR0 = [P0++];", "\tR1 = [P0++];", "\t[P1++] = R0;", ".Ltce:",
+    "\t" + ("[P2++] = R0;" if FAULT[0] == 19 else "[P2++] = R1;"),
+    ".Ltkd:", "\t(R7:4, P5:3) = [SP++];", "\tRTS;", ".size _gz_take_bfin, .-_gz_take_bfin", ".popsection"]
+out.extend(TAKE)
 text = "\n".join(out) + "\n"
 open(sys.argv[1] if len(sys.argv) > 1 else "gristle_bfin.s", "w").write(text)
 if len(sys.argv) > 2:
-    open(sys.argv[2], "w").write("""// gristle_bfin.h (v0.1.5): written by opt/asm/gen_bfin.py, do not edit by hand. The frames of gz_block_clock by hand in
+    open(sys.argv[2], "w").write("""// gristle_bfin.h (v0.1.6): written by opt/asm/gen_bfin.py, do not edit by hand. The frames of gz_block_clock by hand in
 // Blackfin assembly, bit for bit gz_frames_c of gristle_dsp.h: gz_frames_vca, gz_frames_vcf (each frame, left and right,
-// from DRIVE's level to the output clipper) and the LFO's step every 4 frames. Proved in the GNU Blackfin simulator
+// from DRIVE's level to the output clipper; v0.1.6: the dry's peak for the level cap) and the LFO's step every 4 frames;
+// v0.1.6: gz_take_bfin (the INPUT modes). Proved in the GNU Blackfin simulator
 // against the C (opt/asm/bitexact.cpp, fuzz.cpp). Included once, by gristle.cpp.
 #pragma once
 #if defined(__bfin__)

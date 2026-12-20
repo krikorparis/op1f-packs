@@ -9,7 +9,10 @@
 // + grey click sets the balanced triangle, the bolt as v0.1 drew it with BIAS for its brightness; v0.1.4 (Krikor
 // 2026-12-15) SHAPE fixed where rise = fall, the LFO locked to the tempo on a blue click, shift + grey click BIAS clean,
 // BIAS in volts, the band and the bolt as outlines at low DEPTH and BIAS; v0.1.4 beta (Krikor, for the beta testers):
-// shift + grey turns PHASE RST, a red click the group, DRIVE shown as HEADROOM, SPEED with Hz):
+// shift + grey turns PHASE RST, a red click the group, DRIVE shown as HEADROOM, SPEED with Hz; v0.1.6 (Krikor 2026-12-20)
+// SPEED's WIDE range to 99 Hz on shift + blue click, DRIVE -12 .. +12 dB in HEADROOM's place, the level cap, the INPUT
+// modes on shift + red click; v0.1.7 (Krikor 2026-12-20) SPEED shown as RATE, the rate on both pages with the wave's
+// logo, WIDE label-sized, PHASE RST only FREE / NOTES, MIX a horizontal bar, the bottom row lowered):
 //   `gristleizer` in the unit's lists of effects (a sound's shift and T3; the master's on the mixer). It stands on the
 //   unit's `nitro`: a sound saved with it keeps nitro's name and knobs, switched off, and plays dry without the pack.
 //   Stereo: one LFO, two audio paths, each with its own FET (the right one pinches off 0.09 V lower).
@@ -28,23 +31,38 @@
 //   On its page, shift and a knob (kept with the sound as more values; an LFO layer may move them too):
 //     shift + blue   wave   S1: rising ramp, falling ramp, triangle, square
 //     shift + ochre  mode   SW2: VCA / VCF
-//     shift + grey   phase  PHASE RST (v0.1.4 beta), heard while locked: FREE -> START (the tape starts) -> BARS
-//                           (the tape's grid) -> NOTES (each note begun); a step a detent. SHAPE is fixed
-//                           (gristle_dsp.h)
-//     shift + red    drive  0..1000 (v0.1.3): the level into the pedal, -24 .. +24 dB around a guitar's (1.0 full
-//                           scale = 0.25 V at 500); the gain is taken back at the output (see gristle_dsp.h). v0.1.4
-//                           beta: shown and turned as HEADROOM, its opposite: +24 dB (DRIVE 0) .. -24 dB (DRIVE 1000),
-//                           clockwise more headroom; the more value is still the DRIVE (old sounds keep their sound)
+//     shift + grey   phase  PHASE RST (v0.1.4 beta), heard while locked: FREE <-> NOTES (each note begun); v0.1.7:
+//                           START and BARS gone (stored 0 / 3 as before; 1, 2 of an older sound read FREE). SHAPE is
+//                           fixed (gristle_dsp.h)
+//     shift + red    drive  0..1000 (v0.1.3): the level into the pedal around a guitar's (1.0 full scale = 0.25 V at
+//                           500); the gain is taken back at the output (see gristle_dsp.h). v0.1.6 (Krikor 2026-12-20):
+//                           shown and turned as DRIVE again, -12.0 .. +12.0 dB (v0.1.4 beta .. v0.1.5: HEADROOM, +24 ..
+//                           -24 dB): a sound saved with v0.1.5 comes back with the same number, 12 dB nearer the middle
+//                           at the ends
 //   The clicks (v0.1.4, Krikor 2026-12-15; kept with the sound as more values):
 //     blue           the LFO locked to the unit's tempo, or free again. Locked, SPEED's turns step the divisions
 //                    (1 bar .. 1/64, one a detent), shown in SPEED's place under SYNC
 //     red            while locked (v0.1.4 beta: no shift): the group, normal -> dotted -> triplet
 //     shift + grey   BIAS clean: the gate's swing centred in the FET's range (gz_bias_clean)
+//     shift + blue   v0.1.6: SPEED's range NORMAL (0.01 .. 39 Hz, as before) / WIDE (0.04 .. 99 Hz: our law, IC3A's
+//                    current x 2.56; the V3 Tabletop's top); WIDE shows a small white tag beside SPEED (and WAVE)
+//     shift + red    v0.1.6: INPUT mode: NORMAL -> INPUT (the unit's live input, mic or line in, through the pedal in
+//                    the place's own sound's place, which is then not heard) -> INPUT + SIGNAL (their sum, saturating)
+//                    -> NORMAL. A small white tag and the input's icon beside MIX (and DRIVE); with no mic or line
+//                    input open, the place's sound goes through as in NORMAL and the icon is a red crossed socket.
 //   The other clicks stay the unit's. The SHAPE and OST trimmers are fixed (the triangle as even as Q2 makes it).
 //   A fixed soft clipper at the output keeps every sample below full scale.
 //
-// The threads: `process` runs on the audio thread and touches only its block, its working memory and a few words per
-// place for the page. The input function only counts shift turns. The frame function reads them, sets the more
+// The live input (v0.1.6, as The Ring's EXT: MF102_RingMod/pack/ringmod/ringmod.cpp, README "The live input"): read
+// from where OS 1.7.3 keeps its input block; the base offers no way to it, so the pack is for OS 1.7.3 only (its
+// catalog entry says so). Read only; no place of the firmware is changed.
+//   0x119025a0  the input block: 64 frames, left and right interleaved, Q1.31, the source the input screen selects
+//   0x11902e48  the input's kind: 0 mic (the headset's when byte 0x8490cc92 is not 0), 1 line in, 2 radio, 3 USB,
+//               4 resampling: only 0 and 1 are taken (as The Ring)
+// The unit's own monitoring of the input (heard dry beside the effect) is the firmware's: the pack cannot mute it.
+//
+// The threads: `process` runs on the audio thread and touches only its block, its working memory, the input block
+// (read) and a few words per place for the page. The input function only counts shift turns. The frame function reads them, sets the more
 // values, logs and paints. Nothing logs from the audio thread.
 
 #include "build_r6e_card.h"
@@ -64,14 +82,16 @@ enum { KNOB_SPEED = 0, KNOB_DEPTH = 1, KNOB_BIAS = 2, KNOB_MIX = 3 };
 // The more values, in the order the recipe declares them: never moved, new ones at the end. MORE_SHAPE is kept but no
 // longer read (v0.1.4: SHAPE fixed).
 enum { MORE_WAVE = 0, MORE_MODE = 1, MORE_SHAPE = 2, MORE_DRIVE = 3, MORE_LOCK = 4, MORE_DIV = 5, MORE_GROUP = 6,
-       MORE_PHASE = 7, MORE_COUNT = 8 };
+       MORE_PHASE = 7, MORE_WIDE = 8, MORE_INPUT = 9, MORE_COUNT = 10 };   // v0.1.6: WIDE, INPUT
+enum { INPUT_NORMAL = 0, INPUT_ALONE = 1, INPUT_SIGNAL = 2, INPUT_MODES = 3 };   // v0.1.6: MORE_INPUT's values
+enum { HEARD_SIGNAL = 0, HEARD_INPUT = 1, HEARD_NO_INPUT = 2 };                // what a place's block took
 static_assert(sizeof(GzState) <= 256, "the state fits the working memory the recipe asks for");
 
 extern "C" const Op1fCard op1f_card_gristle OP1F_NAMED("op1f_card_gristle");
 
 static const int MORE_START[MORE_COUNT] = { GZ_WAVE_TRI, GZ_MODE_VCA, GZ_SHAPE_START, GZ_DRIVE_START, 0, GZ_DIV_START,
-                                            GZ_GROUP_NORMAL, GZ_PHASE_FREE };
-static const int MORE_HIGH[MORE_COUNT] = { 3, 1, 100, 1000, 1, GZ_DIVS - 1, GZ_GROUPS - 1, GZ_PHASES - 1 };
+                                            GZ_GROUP_NORMAL, GZ_PHASE_FREE, 0, INPUT_NORMAL };
+static const int MORE_HIGH[MORE_COUNT] = { 3, 1, 100, 1000, 1, GZ_DIVS - 1, GZ_GROUPS - 1, GZ_PHASES - 1, 1, INPUT_MODES - 1 };
 
 // The values the pack turns itself on its page, a step a detent by how fast the knob turns (v0.1.1: SPEED, as the
 // MF-102 pack's FREQ; v0.1.3, Krikor 2026-12-15: DEPTH, BIAS, MIX and DRIVE too, all four 0..1000 and shown 0..100, so
@@ -88,6 +108,19 @@ static const int SPIN_STEP[SPINS][SPIN_SPEEDS] = {
 };
 static const int SPIN_TOP[SPINS] = { GZ_SPEED_TOP, 1000, 1000, 1000, 1000 };
 
+// ---------------------------------------------------------------- v0.1.6: the unit's live input (OS 1.7.3)
+
+#ifndef GZ_INPUT_BLOCK                                        // a computer test points these at words of its own
+#define GZ_INPUT_BLOCK ((const int*)0x119025a0u)
+#define GZ_INPUT_KIND (*(const volatile u32*)0x11902e48u)
+#define GZ_HEADSET (*(const volatile unsigned char*)0x8490cc92u)
+#endif
+
+static inline const int* live_input() {
+    if (GZ_INPUT_KIND > 1u) return 0;                     // the mic (and the headset's) and line in only
+    return GZ_INPUT_BLOCK;
+}
+
 // ---------------------------------------------------------------- the sound, on the audio thread
 
 // What each place's page shows of the sound: written by `process`, read by the frame function, single words.
@@ -97,6 +130,7 @@ static volatile int lamp_clip[PLACES];      // samples past an op amp's knee sin
 static volatile int lamp_div[PLACES];       // v0.1.4: the division that plays while locked, else -1 (0: none yet)
 static volatile int lamp_speed[PLACES];     // v0.1.4: the SPEED of the rate that plays (the knob's, or the lock's)
 static volatile int lamp_seen[PLACES];      // v0.1.4: 1 once a block ran at that place
+static volatile int lamp_heard[PLACES];     // v0.1.6: HEARD_SIGNAL, HEARD_INPUT or HEARD_NO_INPUT
 
 // v0.1.4: the notes begun on each instrument (the notes heard: any thread), for PHASE RST's NOTE.
 static volatile u32 notes_begun[2];
@@ -131,19 +165,21 @@ extern "C" void gristle_process(const Op1fEffectBlock* now) {
     v.mode = more_or_start(more, count, MORE_MODE);
     v.shape = GZ_SHAPE_FIXED;                                      // v0.1.4: the more value is no longer read
     v.drive = more_or_start(more, count, MORE_DRIVE);
+    v.wide = more_or_start(more, count, MORE_WIDE) != 0;          // v0.1.6
+    // v0.1.6: the INPUT modes: the live input in the place's own sound's place, or added to it (saturating)
+    int input = more_or_start(more, count, MORE_INPUT), heard = HEARD_SIGNAL;
+    if (input == INPUT_ALONE || input == INPUT_SIGNAL) {
+        const int* ext = live_input();
+        if (ext) { gz_take_input(now->left, now->right, ext, now->frames > (u32)GZ_FRAMES ? (u32)GZ_FRAMES : now->frames, input == INPUT_SIGNAL); heard = HEARD_INPUT; }
+        else heard = HEARD_NO_INPUT;                               // no mic or line input open: the signal, as NORMAL
+    }
     GzClock c;
     c.lock = more_or_start(more, count, MORE_LOCK);
     c.div = more_or_start(more, count, MORE_DIV);
     c.group = more_or_start(more, count, MORE_GROUP);
     c.phase = more_or_start(more, count, MORE_PHASE);
-    c.period = now->period; c.playing = now->playing != 0; c.tape_ok = 0; c.tape_place = 0;
-    c.notes = notes_of(now->place);
-    if (c.lock && c.phase == GZ_PHASE_BARS && c.playing) {         // the tape's place, only when it is needed
-        Op1fTapeNow t; t.bytes = sizeof t; t.flags = 0;
-        if (op1f_tape_now(&t) == 0 && (t.flags & (u32)OP1F_TAPE_PLAYS) && (t.flags & (u32)OP1F_TAPE_NORMAL) && !(t.flags & (u32)OP1F_TAPE_REVERSE)) {
-            c.tape_ok = 1; c.tape_place = t.place;
-        }
-    }
+    c.period = now->period; c.playing = now->playing != 0;
+    c.notes = notes_of(now->place);                                // v0.1.7: the tape's place no longer read (BARS gone)
     if (now->fresh) gz_start(s, &v);
     gz_block_clock(s, now->left, now->right, now->frames, &v, &c);
     if (now->place < (u32)PLACES) {
@@ -153,6 +189,7 @@ extern "C" void gristle_process(const Op1fEffectBlock* now) {
         lamp_div[now->place] = s->lk_on ? s->lk_div : -1;
         lamp_speed[now->place] = s->lk_on ? s->lk_speed : v.speed;
         lamp_seen[now->place] = 1;
+        lamp_heard[now->place] = heard;
     }
 }
 
@@ -176,7 +213,7 @@ static int spin_used[SPINS];
 // Counted here, applied by the frame function. (v0.1.3: shift + grey set SHAPE 86; v0.1.4 before the beta: shift +
 // ochre stepped PHASE RST, now shift + grey's turns.)
 enum { KEY_BLUE_CLICK = 54, KEY_OCHRE_CLICK = 55, KEY_GREY_CLICK = 56, KEY_RED_CLICK = 57 };
-enum { CLICK_LOCK = 0, CLICK_CLEAN = 1, CLICK_GROUP = 2, CLICKS = 3 };
+enum { CLICK_LOCK = 0, CLICK_CLEAN = 1, CLICK_GROUP = 2, CLICK_WIDE = 3, CLICK_INPUT = 4, CLICKS = 5 };   // v0.1.6: WIDE, INPUT
 static volatile int clicked[CLICKS];
 static int click_used[CLICKS];
 static volatile int lock_shown;                            // the shown place's lock, as the frame function last read it
@@ -196,6 +233,8 @@ extern "C" int gristle_input(const Op1fInput* event) {
     if (event->key == (u32)KEY_BLUE_CLICK && !shifted) c = CLICK_LOCK;
     else if (event->key == (u32)KEY_GREY_CLICK && shifted) c = CLICK_CLEAN;
     else if (event->key == (u32)KEY_RED_CLICK && !shifted && lock_shown) c = CLICK_GROUP;
+    else if (event->key == (u32)KEY_BLUE_CLICK && shifted) c = CLICK_WIDE;          // v0.1.6
+    else if (event->key == (u32)KEY_RED_CLICK && shifted) c = CLICK_INPUT;          // v0.1.6
     if (c < 0) return 0;                                  // keys, and the other clicks, are the unit's
     clicked[c] = clicked[c] + 1;
     return 1;
@@ -208,7 +247,7 @@ static int clamp_int(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi 
 static int spin_set[KNOBS][PLACES];
 
 // The shift turns since the last frame, applied to the place whose page is up: a step of a value a detent. Blue WAVE,
-// ochre MODE, grey PHASE RST (v0.1.4 beta; SHAPE is fixed). Red's (DRIVE, shown as HEADROOM) is a spin, below.
+// ochre MODE, grey PHASE RST (v0.1.4 beta; SHAPE is fixed). Red's (DRIVE) is a spin, below.
 static const int SHIFT_MORE[KNOBS - 1] = { MORE_WAVE, MORE_MODE, MORE_PHASE };
 static void apply_controls(u32 where) {
     for (u32 i = 0; i < (u32)KNOBS - 1u; ++i) {
@@ -218,6 +257,10 @@ static void apply_controls(u32 where) {
         used[i] += steps * STEP;
         int value = 0, k = SHIFT_MORE[i];
         if (op1f_more_get(&op1f_card_gristle, ASK, where, (u32)k, &value) != 0) continue;
+        if (k == MORE_PHASE) {                            // v0.1.7: FREE (0) <-> NOTES (3); an old 1, 2 is FREE
+            op1f_more_set(&op1f_card_gristle, ASK, where, (u32)k, steps > 0 ? (int)GZ_PHASE_NOTE : (int)GZ_PHASE_FREE);
+            continue;
+        }
         op1f_more_set(&op1f_card_gristle, ASK, where, (u32)k, clamp_int(value + steps, 0, MORE_HIGH[k]));
     }
 }
@@ -248,9 +291,9 @@ static void apply_spins(u32 where, u32 ms) {
         int n = spin_speed(k, ms, detents);
         int step = SPIN_STEP[k][n < SPIN_SPEEDS ? n : SPIN_SPEEDS - 1];
         int value = 0;
-        if (k == (u32)SPIN_DRIVE) {                       // v0.1.4 beta: turned as HEADROOM, clockwise less DRIVE
+        if (k == (u32)SPIN_DRIVE) {                       // v0.1.6: turned as DRIVE again, clockwise more (v0.1.4 beta: HEADROOM)
             if (op1f_more_get(&op1f_card_gristle, ASK, where, MORE_DRIVE, &value) != 0) continue;
-            op1f_more_set(&op1f_card_gristle, ASK, where, MORE_DRIVE, clamp_int(value - detents * step, 0, SPIN_TOP[k]));
+            op1f_more_set(&op1f_card_gristle, ASK, where, MORE_DRIVE, clamp_int(value + detents * step, 0, SPIN_TOP[k]));
             continue;
         }
         if (k == (u32)KNOB_SPEED) {                       // v0.1.4: locked, a detent is a division (clockwise faster)
@@ -284,11 +327,22 @@ static void apply_clicks(u32 where) {
             && op1f_more_get(&op1f_card_gristle, ASK, where, MORE_GROUP, &value) == 0)
             op1f_more_set(&op1f_card_gristle, ASK, where, MORE_GROUP, value >= GZ_GROUPS - 1 ? 0 : value + 1);
     }
+    if (clicked[CLICK_WIDE] != click_used[CLICK_WIDE]) {     // v0.1.6: SPEED's range NORMAL / WIDE
+        click_used[CLICK_WIDE] = clicked[CLICK_WIDE];
+        if (op1f_more_get(&op1f_card_gristle, ASK, where, MORE_WIDE, &value) == 0)
+            op1f_more_set(&op1f_card_gristle, ASK, where, MORE_WIDE, value ? 0 : 1);
+    }
+    if (clicked[CLICK_INPUT] != click_used[CLICK_INPUT]) {   // v0.1.6: NORMAL -> INPUT -> INPUT + SIGNAL -> NORMAL
+        click_used[CLICK_INPUT] = clicked[CLICK_INPUT];
+        if (op1f_more_get(&op1f_card_gristle, ASK, where, MORE_INPUT, &value) == 0)
+            op1f_more_set(&op1f_card_gristle, ASK, where, MORE_INPUT, value >= INPUT_MODES - 1 ? 0 : (value < 0 ? 0 : value + 1));
+    }
     if (clicked[CLICK_CLEAN] != click_used[CLICK_CLEAN]) {   // BIAS clean, at the rate that plays (the lock's too)
         click_used[CLICK_CLEAN] = clicked[CLICK_CLEAN];
         GzValues v;
         v.speed = 3600; v.depth = 600; v.bias = 700; v.mix = 1000; v.shape = GZ_SHAPE_FIXED; v.drive = GZ_DRIVE_START;
-        v.wave = GZ_WAVE_TRI; v.mode = GZ_MODE_VCA;
+        v.wave = GZ_WAVE_TRI; v.mode = GZ_MODE_VCA; v.wide = 0;
+        op1f_more_get(&op1f_card_gristle, ASK, where, MORE_WIDE, &v.wide);   // v0.1.6: the take-back's rate axis of the range
         op1f_param_get(&op1f_card_gristle, ASK, where, KNOB_SPEED, &v.speed);
         op1f_param_get(&op1f_card_gristle, ASK, where, KNOB_DEPTH, &v.depth);
         op1f_more_get(&op1f_card_gristle, ASK, where, MORE_WAVE, &v.wave);
@@ -355,11 +409,10 @@ static void volts_text(char* out, int v) {
     out[at++] = '.'; out[at++] = (char)('0' + tenths); out[at++] = (char)('0' + c); out[at++] = 'V'; out[at] = 0;
 }
 
-// v0.1.4: DRIVE (0..1000) as the level into the pedal: -24.0 .. +24.0 dB, 0 at 500 (0.048 dB a step), "+12.0dB".
-static int drive_tenths_db(int d) { return (int)(((u32)clamp_int(d, 0, 1000) * 31457u + 32768u) >> 16) - 240; }   // d x 0.48
-// v0.1.4 beta (Krikor: "drive -24 dB doesn't make sense"): shown as HEADROOM, its opposite, +24.0 .. -24.0 dB.
-static int headroom_tenths_db(int d) { return -drive_tenths_db(d); }
-// v0.1.4 beta: no '+' (the slot holds "-24.0dB"; "+24.0dB" is 2 px too wide), as BIAS's volts.
+// v0.1.6: DRIVE (0..1000) as the level into the pedal: -12.0 .. +12.0 dB, 0 at 500 (0.024 dB a step). (v0.1.4: -24 ..
+// +24 dB; v0.1.4 beta .. v0.1.5 shown as HEADROOM, its opposite.)
+static int drive_tenths_db(int d) { return (int)(((u32)clamp_int(d, 0, 1000) * 15729u + 32768u) >> 16) - 120; }   // d x 0.24
+// v0.1.4 beta: no '+' (the slot holds "-12.0dB"; a '+' made it 2 px too wide at 24 dB), as BIAS's volts.
 static void db_text(char* out, int tenths) {
     u32 at = 0;
     if (tenths < 0) { out[at++] = '-'; tenths = -tenths; }
@@ -433,9 +486,11 @@ static int w256(int v1000) { return (clamp_int(v1000, 0, 1000) * 16777) >> 16; }
 // or only its band (and the bolt's rows over it) when only the LED's glow or DEPTH changed. The pixels are the same as
 // a whole frame's (glue_test: held against whole, frame by frame).
 enum { CELL_TL = 0, CELL_TR = 1, CELL_BL = 2, CELL_BR = 3, CELLS = 4 };
-enum { VALUE_BIG = 0, VALUE_MEDIUM = 1, VALUE_WAVE = 2, VALUE_BAR = 3 };
+enum { VALUE_BIG = 0, VALUE_MEDIUM = 1, VALUE_BAR = 3 };          // v0.1.7: no VALUE_WAVE (2): the wave is a logo
 enum { CELL_SPLIT_Y = 104 };                               // the top cells above, the bottom cells below
-struct PageCell { int word; unsigned word_colour; int kind, n; unsigned colour, lit; char text[12]; };
+// v0.1.6: tag, a small word beside the label (GPT_*, -1 none), and icon (GPI_*, -1 none) before it, in their colours.
+// v0.1.7: logo, the LFO's wave (0..3) as a small picture after the label and its tag (-1 none), in logo_colour.
+struct PageCell { int word; unsigned word_colour; int kind, n; unsigned colour, lit; int tag, icon, logo; unsigned tag_colour, icon_colour, logo_colour; char text[12]; };
 struct PageLook { unsigned fill, lit, edge, bolt; PageCell cell[CELLS]; };
 static struct { int valid; PageLook look; } pictures[2];   // what each of the display's pictures holds
 
@@ -446,11 +501,13 @@ static void cell_text(PageCell* c, const char* t) {
 }
 static void cell_slot(PageCell* c, int word, unsigned word_colour, const char* text, unsigned colour) {
     c->word = word; c->word_colour = C(word_colour); c->kind = VALUE_BIG; c->n = 0; c->colour = C(colour); c->lit = 0;
+    c->tag = -1; c->icon = -1; c->logo = -1; c->tag_colour = 0; c->icon_colour = 0; c->logo_colour = 0;
     cell_text(c, text);
 }
 static int cell_same(const PageCell* a, const PageCell* b) {
     if (a->word != b->word || a->word_colour != b->word_colour || a->kind != b->kind || a->n != b->n
-        || a->colour != b->colour || a->lit != b->lit) return 0;
+        || a->colour != b->colour || a->lit != b->lit || a->tag != b->tag || a->icon != b->icon || a->logo != b->logo
+        || a->tag_colour != b->tag_colour || a->icon_colour != b->icon_colour || a->logo_colour != b->logo_colour) return 0;
     for (u32 i = 0; i < sizeof a->text; ++i) if (a->text[i] != b->text[i]) return 0;
     return 1;
 }
@@ -459,13 +516,23 @@ static void cell_paint(void* canvas, int at, const PageCell* c) {
     int label_y = top ? GPP_TOP_LABEL_Y : GPP_LOW_LABEL_Y, value_y = top ? GPP_TOP_VALUE_Y : GPP_LOW_VALUE_Y;
     const GpWord* w = &GPP_WORD[c->word];
     op1f_paint_mask(canvas, right ? x - w->w : x, label_y + w->dy, w->w, w->h, w->cover, w->w, c->word_colour);
-    if (c->kind == VALUE_WAVE) {
-        op1f_paint_mask(canvas, x, value_y + GPP_WAVE_DY, GPP_WAVE_W, GPP_WAVE_H, GPP_WAVE[c->n], GPP_WAVE_W, c->colour);
-    } else if (c->kind == VALUE_BAR) {
-        for (int i = 0; i < GPP_BAR_LINES; ++i) {
-            int y = GPP_BAR_TOP + (GPP_BAR_LINES - 1 - i) * GPP_BAR_PITCH;
-            op1f_paint_box(canvas, GPP_BAR_X, y, GPP_BAR_W, 2, i < c->n ? c->lit : c->colour);
-        }
+    if (c->tag >= 0 || c->icon >= 0) {                    // v0.1.6: [icon] tag, after a left label, before a right one
+        enum { GAP = 6, ICON_GAP = 3 };
+        int tw = c->tag >= 0 ? GPP_TAG[c->tag].w : 0, iw = c->icon >= 0 ? GPP_ICON + (c->tag >= 0 ? ICON_GAP : 0) : 0;
+        int tx = right ? x - w->w - GAP - tw - iw : x + w->w + GAP;
+        if (c->icon >= 0) op1f_paint_mask(canvas, tx, label_y + GPP_ICON_DY, GPP_ICON, GPP_ICON, GPP_ICON_PIC[c->icon], GPP_ICON, c->icon_colour);
+        if (c->tag >= 0) { const GpWord* t = &GPP_TAG[c->tag];
+            op1f_paint_mask(canvas, tx + iw, label_y + t->dy, t->w, t->h, t->cover, t->w, c->tag_colour); }
+    }
+    if (c->logo >= 0 && !right) {                         // v0.1.7: the wave's logo after a left label (and its tag)
+        enum { LOGO_GAP = 8, TAG_GAP = 6 };                 // TAG_GAP: the tag's own gap above (GAP)
+        int lx = x + w->w + LOGO_GAP + (c->tag >= 0 ? TAG_GAP + GPP_TAG[c->tag].w : 0);
+        op1f_paint_mask(canvas, lx, label_y + w->dy + ((w->h - GPP_WAVE_H) >> 1), GPP_WAVE_W, GPP_WAVE_H, GPP_WAVE[c->logo], GPP_WAVE_W, c->logo_colour);
+    }
+    if (c->kind == VALUE_BAR) {                           // v0.1.7: upright lines left to right in the value's rows, to the right edge
+        const int x0 = x - (GPP_BAR_LINES - 1) * GPP_BAR_PITCH - GPP_BAR_W;
+        for (int i = 0; i < GPP_BAR_LINES; ++i)
+            op1f_paint_box(canvas, x0 + i * GPP_BAR_PITCH, value_y + GPP_NUM_DY, GPP_BAR_W, GPP_NUM_H, i < c->n ? c->lit : c->colour);
     } else {
         int medium = c->kind == VALUE_MEDIUM;
         int dy = medium ? MEDIUM_DY : 0;
@@ -536,15 +603,18 @@ static void page_look(PageLook* k, u32 where, u32 how, u32 shift) {
     int lock = m[MORE_LOCK] != 0;
     lock_shown = lock;
 
-    if (!shift) {
-        if (lock) {                                       // v0.1.4: the division that plays (a slower one past 39 Hz)
+    {                                                     // v0.1.7: the rate on both pages (RATE, was SPEED)
+        if (lock) {                                       // v0.1.4: the division that plays (a slower one past 39 Hz; 99 in WIDE)
             int div = where < (u32)PLACES && lamp_div[where] >= 0 ? lamp_div[where] : m[MORE_DIV];
             division_text(text, div, m[MORE_GROUP]);
             cell_slot(&k->cell[CELL_TL], GPW_SYNC, BLUE, text, blend(WHITE, FLAG_RED, flag.glow));
         } else {
-            if (have[KNOB_SPEED]) hertz_text(text, (u32)gz_rate_hz100(kv[KNOB_SPEED])); else text[0] = '-', text[1] = 0;
-            cell_slot(&k->cell[CELL_TL], GPW_SPEED, BLUE, text, blend(WHITE, FLAG_RED, flag.glow));
+            if (have[KNOB_SPEED]) hertz_text(text, (u32)gz_rate_hz100(kv[KNOB_SPEED], m[MORE_WIDE] != 0)); else text[0] = '-', text[1] = 0;
+            cell_slot(&k->cell[CELL_TL], GPW_RATE, BLUE, text, blend(WHITE, FLAG_RED, flag.glow));
         }
+        k->cell[CELL_TL].logo = clamp_int(m[MORE_WAVE], 0, 3); k->cell[CELL_TL].logo_colour = C(WHITE);     // the wave's logo, both pages (Krikor); shift + blue turns WAVE
+    }
+    if (!shift) {
         if (have[KNOB_BIAS]) volts_text(text, GZ_BIAS_V[clamp_int(kv[KNOB_BIAS], 0, 1000)]); else text[0] = '-', text[1] = 0;
         cell_slot(&k->cell[CELL_TR], GPW_BIAS, GREY, text, WHITE);                  // v0.1.4: the wiper's volts
         if (have[KNOB_DEPTH]) number_text(text, (u32)shown100(kv[KNOB_DEPTH])); else text[0] = '-', text[1] = 0;
@@ -553,19 +623,29 @@ static void page_look(PageLook* k, u32 where, u32 how, u32 shift) {
         int v = have[KNOB_MIX] ? shown100(kv[KNOB_MIX]) : 0;
         c->word = GPW_MIX; c->word_colour = C(RED); c->kind = VALUE_BAR;
         c->n = (clamp_int(v, 0, 100) * GPP_BAR_LINES * 656 + 32768) >> 16;          // x / 100 as x * 656 >> 16
-        c->colour = C(DARK); c->lit = C(FLAG_RED); cell_text(c, "");
+        c->colour = C(DARK); c->lit = C(FLAG_RED); c->tag = -1; c->icon = -1; c->logo = -1; c->tag_colour = 0; c->icon_colour = 0; c->logo_colour = 0; cell_text(c, "");
     } else {
-        PageCell* c = &k->cell[CELL_TL];                  // WAVE: its picture
-        c->word = GPW_WAVE; c->word_colour = C(BLUE); c->kind = VALUE_WAVE; c->n = clamp_int(m[MORE_WAVE], 0, 3);
-        c->colour = C(WHITE); c->lit = 0; cell_text(c, "");
+        PageCell* c;
         // v0.1.4: PHASE RST (beta: shift + grey's turns), heard while locked: white then, dark grey while free
-        static const char* const PHASE_TEXT[GZ_PHASES] = { "FREE", "@START", "BARS", "NOTES" };
+        // v0.1.7: FREE or NOTES (an older sound's START / BARS read FREE)
         c = &k->cell[CELL_TR];
         c->word = GPW_PHASE_RST; c->word_colour = C(GREY); c->kind = VALUE_MEDIUM; c->n = 0;
-        c->colour = C(lock ? WHITE : DIM_TEXT); c->lit = 0; cell_text(c, PHASE_TEXT[clamp_int(m[MORE_PHASE], 0, GZ_PHASES - 1)]);
+        c->colour = C(lock ? WHITE : DIM_TEXT); c->lit = 0; c->tag = -1; c->icon = -1; c->logo = -1; c->tag_colour = 0; c->icon_colour = 0; c->logo_colour = 0;
+        cell_text(c, m[MORE_PHASE] == GZ_PHASE_NOTE ? "NOTES" : "FREE");
         cell_slot(&k->cell[CELL_BL], GPW_MODE, OCHRE, m[MORE_MODE] ? "VCF" : "VCA", WHITE);
-        db_text(text, headroom_tenths_db(m[MORE_DRIVE]));                          // v0.1.4 beta: the value in dB, no bar
-        cell_slot(&k->cell[CELL_BR], GPW_HEADROOM, RED, text, WHITE);
+        db_text(text, drive_tenths_db(m[MORE_DRIVE]));                             // v0.1.6: DRIVE again, in dB
+        cell_slot(&k->cell[CELL_BR], GPW_DRIVE, RED, text, WHITE);
+    }
+    // v0.1.6: the tags, on both pages (the clicks are made with shift held): WIDE beside RATE / SYNC (v0.1.7: label-sized); the INPUT
+    // mode and the live input's icon beside MIX / DRIVE (a red crossed socket while no mic or line input is open)
+    if (m[MORE_WIDE]) { k->cell[CELL_TL].tag = GPT_WIDE; k->cell[CELL_TL].tag_colour = C(WHITE); }
+    int input = clamp_int(m[MORE_INPUT], 0, INPUT_MODES - 1);
+    if (input != INPUT_NORMAL) {
+        PageCell* c = &k->cell[CELL_BR];
+        int heard = where < (u32)PLACES && lamp_seen[where] ? lamp_heard[where] : (live_input() ? (int)HEARD_INPUT : (int)HEARD_NO_INPUT);
+        c->tag = input == INPUT_ALONE ? GPT_INPUT : GPT_IN_SIG;
+        if (heard == HEARD_NO_INPUT) { c->icon = GPI_CLOSED; c->icon_colour = C(RED); c->tag_colour = C(DIM_TEXT); }
+        else { u32 kind = GZ_INPUT_KIND; c->icon = kind == 1u ? GPI_LINE : (GZ_HEADSET ? GPI_HEADSET : GPI_MIC); c->icon_colour = C(WHITE); c->tag_colour = C(WHITE); }
     }
     page_dim = 256;
 }
@@ -617,7 +697,7 @@ extern "C" void gristle_frame(const Op1fFrame* now) OP1F_NAMED("gristle_frame");
 extern "C" void gristle_frame(const Op1fFrame* now) {
     if (!started) {
         started = 1;
-        op1f_log(3, LOG_FILE, 3, "gristle: version 6 ready (Gristleizer v0.1.5 BETA by Krikor: the sound in Blackfin assembly, the page held (base 33's mark %u), %u bytes of state a place)", op1f_hold_1, (u32)sizeof(GzState));
+        op1f_log(3, LOG_FILE, 3, "gristle: version 8 ready (Gristleizer v0.1.7 BETA by Krikor: RATE WIDE, DRIVE +-12 dB, the level cap +9 dB, INPUT modes (OS 1.7.3's input block), PHASE RST FREE / NOTES; base 33's mark %u, %u bytes of state a place)", op1f_hold_1, (u32)sizeof(GzState));
     }
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
     u32 how = shown_how, where = shown_where;

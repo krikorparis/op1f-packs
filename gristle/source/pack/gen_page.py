@@ -4,6 +4,11 @@
 # on black, after Throbbing Gristle's flash): its bolt and the bolt's black edge are cut from it as two masks, the band
 # is a box. v0.1.4: '/', 'T', '+' for the locked divisions; a medium size for DRIVE's dB and the phase modes, with a
 # metronome ('@') drawn for START; the words SYNC and PHASE RST. v0.1.4 beta: 'Hz' after SPEED; HEADROOM for DRIVE.
+# v0.1.6: DRIVE again (in HEADROOM's place); small white tags beside a label (WIDE, INPUT, IN+SIG) and the live input's
+# icons in the tags' size (drawn as The Ring's: mic, headset's mic, line in, a crossed socket while no input is open).
+# v0.1.7 (Krikor 2026-12-20): SPEED -> RATE; WIDE as big as the labels (white); the shift page shows the rate with the
+# LFO's wave as a small logo beside its label (as The Ring's), the big wave pictures gone; the bottom row lowered so that
+# it sits as far from the screen's bottom as the top row from its top; MIX a horizontal bar in the value's place.
 #   python3 gen_page.py            -> gristle_page.h, page_flag_preview.png
 import math
 import numpy as np
@@ -18,8 +23,8 @@ FLAG = 184                              # the flag's square, in the middle, unde
 L = dict(
     LEFT_X=24, RIGHT_X=456,
     TOP_LABEL_Y=22, TOP_VALUE_Y=44,
-    LOW_LABEL_Y=122, LOW_VALUE_Y=144,
-    BAR_X=436, BAR_TOP=148, BAR_LINES=12, BAR_PITCH=5, BAR_W=20,
+    LOW_LABEL_Y=140, LOW_VALUE_Y=162,   # v0.1.7: the top row's place mirrored (were 122 / 144)
+    BAR_LINES=12, BAR_PITCH=5, BAR_W=2,     # v0.1.7: MIX's bar, horizontal: 12 upright lines in the value's place
     FLAG_X=(W - FLAG) // 2, FLAG_Y=37, FLAG_S=FLAG,
 )
 
@@ -33,8 +38,14 @@ BIG = font(40, 150)
 SMALL = font(17, 420)
 MEDIUM = font(26, 150)
 DIGITS = '0123456789.-%VCAF/THzdB'      # numerals, and VCA / VCF in their size; v0.1.4: / T (1/16T), Hz, dB
-MCHARS = 'FRESTABNO@'                   # v0.1.4, the medium size: the phase modes; @ the metronome
-WORDS = ['SPEED', 'DEPTH', 'BIAS', 'MIX', 'WAVE', 'MODE', 'HEADROOM', 'SYNC', 'PHASE RST']   # v0.1.4 beta: HEADROOM (was DRIVE)
+MCHARS = 'FRENOTS'                      # v0.1.4, the medium size: the phase modes (v0.1.7: FREE, NOTES; START's metronome and BARS gone)
+WORDS = ['RATE', 'DEPTH', 'BIAS', 'MIX', 'MODE', 'DRIVE', 'SYNC', 'PHASE RST']   # v0.1.6: DRIVE; v0.1.7: RATE (was SPEED), no WAVE
+TAG = font(13, 420)                     # v0.1.6: the tags beside a label
+TAGS = ['WIDE', 'INPUT', 'IN+SIG']
+TAG_FONT = {'WIDE': SMALL}              # v0.1.7: WIDE as big as the labels (Krikor); INPUT, IN+SIG stay small
+TAG_DY = SMALL.getmetrics()[0] - TAG.getmetrics()[0]   # the tags' baseline on the labels'
+ICON = 18
+ICONS = ['MIC', 'HEADSET', 'LINE', 'CLOSED']
 
 def glyph(ch, f):
     im = Image.new('L', (120, 120)); d = ImageDraw.Draw(im)
@@ -45,19 +56,6 @@ def glyph(ch, f):
         return dict(dx=0, dy=0, w=0, h=0, adv=adv, data=b'')
     c = im.crop(b)
     return dict(dx=b[0] - 20, dy=b[1] - 10, w=c.width, h=c.height, adv=adv, data=c.tobytes())
-
-def metronome(f):
-    # a metronome as tall as the medium capitals: the case (a trapezoid, outlined), its pendulum leaning right
-    cap = glyph('E', f); h = cap['h']; w = round(h * 0.78)
-    s_ = cairo.ImageSurface(cairo.FORMAT_A8, w, h); c = cairo.Context(s_)
-    c.set_line_width(2.0); c.set_line_join(cairo.LINE_JOIN_MITER)
-    m = 1.0
-    c.move_to(w * 0.30, m); c.line_to(w * 0.70, m); c.line_to(w - m, h - m); c.line_to(m, h - m); c.close_path(); c.stroke()
-    c.move_to(w * 0.50, h - m - 3); c.line_to(w * 0.84, h * 0.12); c.stroke()
-    c.rectangle(w * 0.60, h * 0.36, w * 0.18, h * 0.13); c.fill()
-    s_.flush(); st = s_.get_stride(); d = bytes(s_.get_data())
-    data = bytes(d[y * st + x] for y in range(h) for x in range(w))
-    return dict(dx=0, dy=cap['dy'], w=w, h=h, adv=w + 4, data=data)
 
 def word(text, f):
     tw = round(f.getlength(text)) + 8
@@ -88,10 +86,10 @@ def crop(a):
     return x0, y0, x1 - x0, y1 - y0, bytes(np.round(a[y0:y1, x0:x1] * 255).astype(np.uint8).flatten())
 BOLT = crop(bolt); EDGE = crop(edge)
 
-# ---------------------------------------------------------------- the waves, one thin line as tall as the numerals
-WAVE_W, WAVE_LINE = 58, 2.2
+# ---------------------------------------------------------------- the waves: v0.1.7 a small logo beside the rate's label,
+# one thin line (The Ring's size: 30 x 13, 1.6 px); the big pictures of v0.1.6's shift page are gone
+WAVE_W, WAVE_H, WAVE_LINE = 30, 13, 1.6
 G0 = glyph('0', BIG)
-WAVE_H, WAVE_DY = G0['h'], G0['dy']
 def wave_pic(kind):
     s_ = cairo.ImageSurface(cairo.FORMAT_A8, WAVE_W, WAVE_H); c = cairo.Context(s_)
     c.set_line_width(WAVE_LINE); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_MITER)
@@ -110,6 +108,27 @@ def wave_pic(kind):
     st = s_.get_stride(); d = bytes(s_.get_data())
     return bytes(d[y * st + x] for y in range(WAVE_H) for x in range(WAVE_W))
 WAVES = ['RISE', 'FALL', 'TRI', 'SQUARE']
+
+# ---------------------------------------------------------------- v0.1.6: the live input's icons (The Ring's drawing, 32 units)
+def icon(kind):
+    S = 16
+    im = Image.new('L', (32 * S, 32 * S)); d = ImageDraw.Draw(im)
+    w = int(2.2 * 32 / ICON * S * 0.62)        # about 1.4 screen pixels at 18 px
+    def P(*pts): return [(x * S, y * S) for x, y in pts]
+    def rect(x0, y0, x1, y1, r=0): d.rounded_rectangle(P((x0, y0), (x1, y1))[0] + P((x1, y1))[0], radius=r * S, outline=255, width=w)
+    def ln(*pts): d.line(P(*pts), fill=255, width=w, joint='curve')
+    def arc(x0, y0, x1, y1, a0, a1): d.arc(P((x0, y0))[0] + P((x1, y1))[0], a0, a1, fill=255, width=w)
+    def dot(x, y, r): d.ellipse(P((x - r, y - r))[0] + P((x + r, y + r))[0], fill=255)
+    if kind == 'MIC':
+        rect(11, 2, 21, 19, 5); arc(7, 8, 25, 24, 0, 180); ln((16, 24), (16, 29)); ln((11, 29.5), (21, 29.5))
+    elif kind == 'HEADSET':
+        arc(4, 3, 28, 27, 180, 360); rect(3, 15, 9, 25, 2); rect(23, 15, 29, 25, 2); arc(6, 14, 22, 29, 30, 120); dot(9.5, 28, 1.6)
+    elif kind == 'LINE':
+        dot(16, 3.2, 2.2); ln((16, 3), (16, 13)); ln((12.5, 7.5), (19.5, 7.5)); ln((12.5, 11.5), (19.5, 11.5))
+        rect(11, 13, 21, 25, 2); ln((16, 25), (16, 30.5))
+    else:                                      # CLOSED: a socket, crossed
+        arc(5, 5, 27, 27, 0, 360); dot(16, 16, 4.2); ln((4, 28), (28, 4))
+    return im.resize((ICON, ICON), Image.LANCZOS).tobytes()
 
 # ---------------------------------------------------------------- the header
 def carray(name, data):
@@ -130,7 +149,7 @@ out.append('static const GpGlyph GPP_GLYPH[%d] = {' % len(DIGITS) + ', '.join(
     '{%d,%d,%d,%d,%d,GPP_G%d}' % (gg['dx'], gg['dy'], gg['w'], gg['h'], gg['adv'], i) for i, gg in enumerate(glyphs)) + '};')
 mglyphs = []
 for i, ch in enumerate(MCHARS):
-    gg = metronome(MEDIUM) if ch == '@' else glyph(ch, MEDIUM); mglyphs.append(gg)
+    gg = glyph(ch, MEDIUM); mglyphs.append(gg)
     out.append(carray('GPP_M%d' % i, gg['data']))
 out.append('static const char GPP_MGLYPH_CHARS[] = "%s";   // v0.1.4: the medium size' % MCHARS)
 out.append('static const GpGlyph GPP_MGLYPH[%d] = {' % len(MCHARS) + ', '.join(
@@ -142,10 +161,23 @@ for i, t in enumerate(WORDS):
 out.append('enum { ' + ', '.join('GPW_%s = %d' % (t.replace(' ', '_'), i) for i, t in enumerate(WORDS)) + ', GPW_COUNT = %d };' % len(WORDS))
 out.append('static const GpWord GPP_WORD[%d] = {' % len(WORDS) + ', '.join(
     '{%d,%d,%d,GPP_W%d}' % (wd['dy'], wd['w'], wd['h'], i) for i, wd in enumerate(words)) + '};')
+tags = []
+for i, t in enumerate(TAGS):
+    if t in TAG_FONT: wd = word(t, TAG_FONT[t])
+    else: wd = word(t, TAG); wd['dy'] += TAG_DY
+    tags.append(wd)
+    out.append(carray('GPP_T%d' % i, wd['data']))
+out.append('enum { ' + ', '.join('GPT_%s = %d' % (t.replace('+', '_'), i) for i, t in enumerate(TAGS)) + ', GPT_COUNT = %d };   // v0.1.6' % len(TAGS))
+out.append('static const GpWord GPP_TAG[%d] = {' % len(TAGS) + ', '.join(
+    '{%d,%d,%d,GPP_T%d}' % (wd['dy'], wd['w'], wd['h'], i) for i, wd in enumerate(tags)) + '};')
+for i, k in enumerate(ICONS):
+    out.append(carray('GPP_I%d' % i, icon(k)))
+out.append('enum { ' + ', '.join('GPI_%s = %d' % (k, i) for i, k in enumerate(ICONS)) + ', GPI_COUNT = %d, GPP_ICON = %d, GPP_ICON_DY = %d };   // v0.1.6' % (len(ICONS), ICON, tags[1]['dy'] + tags[1]['h'] - ICON + 2))
+out.append('static const unsigned char* const GPP_ICON_PIC[%d] = {%s};' % (len(ICONS), ', '.join('GPP_I%d' % i for i in range(len(ICONS)))))
 for i, k in enumerate(WAVES):
     out.append(carray('GPP_WAVE_%s' % k, wave_pic(k)))
 out.append('static const unsigned char* const GPP_WAVE[4] = {%s};' % ', '.join('GPP_WAVE_%s' % k for k in WAVES))
-out.append('enum { GPP_WAVE_W = %d, GPP_WAVE_H = %d, GPP_WAVE_DY = %d };' % (WAVE_W, WAVE_H, WAVE_DY))
+out.append('enum { GPP_WAVE_W = %d, GPP_WAVE_H = %d, GPP_NUM_DY = %d, GPP_NUM_H = %d };   // v0.1.7: the logo; the numerals\' rows' % (WAVE_W, WAVE_H, G0['dy'], G0['h']))
 out.append(carray('GPP_BOLT', BOLT[4]))
 out.append(carray('GPP_EDGE', EDGE[4]))
 out.append('enum { GPP_BOLT_X = %d, GPP_BOLT_Y = %d, GPP_BOLT_W = %d, GPP_BOLT_H = %d,' % BOLT[:4])
@@ -164,5 +196,7 @@ lay(pv, EDGE[4], *EDGE[:4], (0, 0, 0)); lay(pv, BOLT[4], *BOLT[:4], (219, 224, 2
 Image.fromarray(pv.astype(np.uint8)).resize((FLAG * 2, FLAG * 2), Image.NEAREST).save('page_flag_preview.png')
 print('gristle_page.h: bolt %dx%d, edge %dx%d, band rows %d..%d of %d' % (BOLT[2], BOLT[3], EDGE[2], EDGE[3], band_y0, band_y1, FLAG))
 adv = {c: g['adv'] for c, g in zip(DIGITS, glyphs)}; madv = {c: g['adv'] for c, g in zip(MCHARS, mglyphs)}
-for t in ['-8.30V', '-2.68V', '1/64T', '1/16.', '1/32T', '39.3Hz', '12.4Hz', '0.01Hz', '24.0dB', '-24.0dB', '-11.5dB']: print('  big %-7s %3d px' % (t, sum(adv[c] for c in t)))
-for t in ['FREE', '@START', 'BARS', 'NOTES']: print('  medium %-8s %3d px' % (t, sum(madv[c] for c in t)))
+for t, wd in zip(WORDS, words): print('  label %-9s %3d px' % (t, wd['w']))
+for t, wd in zip(TAGS, tags): print('  tag %-7s %3d px, dy %d, h %d' % (t, wd['w'], wd['dy'], wd['h']))
+for t in ['-8.30V', '-2.68V', '1/64T', '1/16.', '1/32T', '39.3Hz', '99.0Hz', '0.03Hz', '12.0dB', '-12.0dB', '-11.5dB']: print('  big %-7s %3d px' % (t, sum(adv[c] for c in t)))
+for t in ['FREE', 'NOTES']: print('  medium %-8s %3d px' % (t, sum(madv[c] for c in t)))

@@ -3,7 +3,8 @@
 // +/-10 V, the high-pass and DC blocker far out), the gate control from -8 V (the low rows, the FET pinched off) to the
 // junction, MIX and DRIVE ramps, every take-back shift, the LFO free and locked from any phase, block lengths 0 .. 64,
 // inputs from silence to full scale. Compares the buffers, the whole GzState and the loop's outputs (gate, its step,
-// MIX, DRIVE, peak, knee count). Prints: trials, trials that differ, the first that differs (-1: none).
+// MIX, DRIVE, peak, knee count; v0.1.6: the dry's peak). Prints: trials, trials that differ, the first that differs
+// (-1: none); v0.1.6: and gz_take_bfin's trials against gz_take_input_c that differ.
 #ifndef TRIALS
 #define TRIALS 2000
 #endif
@@ -29,26 +30,27 @@ int main() {
             int sc = (t & 3) == 0 ? 2 : 1;                       // now and then far out
             ch.hp_x1 = pm(1 << 27); ch.hp_y1 = pm((1 << 27) * sc); ch.s3 = pm(10 << 27); ch.s2 = pm(24 << 24);
             ch.dc_x1 = pm((1 << 28) * sc); ch.dc_y1 = pm(1 << 28);
-            if ((t & 7) == 1) ch.s3 = (rnd() & 1) ? (10 << 27) - (int)(rnd() & 255) : -(10 << 27) + (int)(rnd() & 255);
+            if ((t & 7) == 1) ch.s3 = ((rnd() >> 16) & 1) ? (10 << 27) - (int)((rnd() >> 16) & 255) : -(10 << 27) + (int)((rnd() >> 16) & 255);
         }
-        s.ramp = span(GZ_THR_DN, GZ_THR_UP); s.hi = rnd() & 1; s.tri = pm(8 << 24); s.cy = pm(8 << 24); s.cz = pm(8 << 24);
+        s.ramp = span(GZ_THR_DN, GZ_THR_UP); s.hi = (int)((rnd() >> 16) & 1); s.tri = pm(8 << 24); s.cy = pm(8 << 24); s.cz = pm(8 << 24);
         s.lfo = pm(8 << 24);
         s.lk_n = (gz_u32)span(1 << 12, 1 << 28); s.lk_rise = (gz_u32)span(1 << 10, (int)s.lk_n); s.lk_ph = (gz_u32)span(0, (int)s.lk_n - 1);
         s.lk_up = span(1 << 10, 1 << 28); s.lk_fall = span(1 << 20, GZ_RESET);
         sb = sa;
-        GzLoop a;
-        int mode = (int)(rnd() & 1);
+        GzLoop a; { int* z = (int*)&a; for (unsigned i = 0; i < sizeof a / 4; ++i) z[i] = 0; }   // v0.1.6: zeroed first (the compiler cannot see every field set)
+        int mode = (int)((rnd() >> 16) & 1);
         a.frames = (t & 7) == 3 ? (int)((rnd() >> 10) & 63) : 64;
         if ((t & 63) == 7) a.frames = 0;
-        a.locked = (rnd() & 3) == 0;
+        a.locked = ((rnd() >> 16) & 3) == 0;
         a.vgc = (t & 3) == 2 ? span(-(8 << 24), -(7 << 23)) : span(-(6 << 24), GZ_VGJ + (1 << 24)); a.vgc_step = (int)rnd();
         int mix_to = (t & 3) == 0 ? 32768 : span(0, 32768); a.mix = (t & 12) == 0 ? mix_to : span(0, 32768);
         if ((t & 15) == 5) a.mix = 32768;
         a.mix_step = (mix_to - a.mix) >> 6;
         int vfs_to = tab(GZ_DRIVE_VFS15, 101); a.vfs15 = tab(GZ_DRIVE_VFS15, 101); a.vfs_step = (vfs_to - a.vfs15) >> 6;
         int lg = span(-400000, 420000), mant, shift; gz_exp2(lg, &mant, &shift); a.mant = mant; a.shift = shift;
-        a.pk = (int)(rnd() & 0xffff); a.past = (int)(rnd() & 255);
-        a.up = tab(GZ_SPEED_UP, 1001); a.wave = (int)(rnd() & 3); a.vshp = (rnd() & 1) ? (int)GZ_SHAPE_EVEN_V : tab(GZ_SHAPE_V, 101);
+        a.pk = (int)((rnd() >> 16) & 0xffff); a.past = (int)((rnd() >> 16) & 255); a.pkd = (int)((rnd() >> 8) & 0xfffff);
+        a.up = ((rnd() >> 16) & 1) ? tab(GZ_SPEED_UP, 1001) : tab(GZ_SPEED_UP_W, 1001);   // v0.1.6: WIDE's rates too
+        a.wave = (int)((rnd() >> 16) & 3); a.vshp = ((rnd() >> 16) & 1) ? (int)GZ_SHAPE_EVEN_V : tab(GZ_SHAPE_V, 101);
         a.wv = tab(GZ_DEPTH_WV, 101); a.dec = tab(GZ_DEPTH_DEC, 101); a.dd = tab(GZ_DEPTH_D, 101);
         int b = span(0, 1000); a.vb = GZ_BIAS_V[b]; a.kb4 = 4 * GZ_BIAS_K[b];
         a.mant15 = mant >> 15; a.lim = shift > 0 ? (4 << 24) >> shift : (shift < -31 ? 0 : 0x7fffffff);
@@ -68,7 +70,7 @@ int main() {
         for (int i = 0; i < 64; ++i) if (la[i] != lb[i] || ra[i] != rb[i]) d = 1;
         const int* p = (const int*)&sa; const int* q = (const int*)&sb;
         for (unsigned i = 0; i < sizeof sa / 4; ++i) if (p[i] != q[i]) d = 1;
-        if (b1.vgc != b2.vgc || b1.vgc_step != b2.vgc_step || b1.mix != b2.mix || b1.vfs15 != b2.vfs15 || b1.pk != b2.pk || b1.past != b2.past) d = 1;
+        if (b1.vgc != b2.vgc || b1.vgc_step != b2.vgc_step || b1.mix != b2.mix || b1.vfs15 != b2.vfs15 || b1.pk != b2.pk || b1.past != b2.past || b1.pkd != b2.pkd) d = 1;
         if (d) {
             ++bad; if (first < 0) first = t;
 #ifdef DETAIL
@@ -80,6 +82,18 @@ int main() {
 #endif
         }
     }
-    out_int(TRIALS); out_int(bad); out_int(first);
+    // v0.1.6: gz_take_bfin against gz_take_input_c: random blocks (full scale, the saturation reached), both modes, 1..64 frames
+    int tbad = 0;
+    for (int t = 0; t < TRIALS; ++t) {
+        static int ext[128];
+        int fr = 1 + (int)((rnd() >> 10) & 63), add = (int)((rnd() >> 16) & 1);
+        for (int i = 0; i < 64; ++i) { la[i] = lb[i] = (int)rnd(); ra[i] = rb[i] = (int)rnd(); }
+        for (int i = 0; i < 128; ++i) ext[i] = (t & 3) == 0 ? (((rnd() >> 16) & 1) ? 0x7fffffff : (int)0x80000000u) : (int)rnd();
+        gz_take_input_c(la, ra, ext, (gz_u32)fr, add);
+        GzTakeArgs ta; ta.left = lb; ta.right = rb; ta.ext = ext; ta.frames = (gz_u32)fr; ta.add = (gz_u32)add;
+        gz_take_bfin(&ta);
+        for (int i = 0; i < 64; ++i) if (la[i] != lb[i] || ra[i] != rb[i]) { ++tbad; break; }
+    }
+    out_int(TRIALS); out_int(bad); out_int(first); out_int(tbad);
     return 0;
 }

@@ -8,12 +8,19 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string>
+// v0.1.6: the live input's words, here (the unit's are at OS 1.7.3's places)
+static int test_input[128];
+static volatile unsigned test_kind = 0;
+static volatile unsigned char test_headset = 0;
+#define GZ_INPUT_BLOCK ((const int*)test_input)
+#define GZ_INPUT_KIND test_kind
+#define GZ_HEADSET test_headset
 #include "gristle.cpp"
 
 // ---- stand-ins for the base
 static int knob[4] = { 3600, 600, 700, 1000 };              // speed (blue), depth (ochre), bias (grey), mix (red); v0.1.3: 0..1000
-static int more_v[8] = { 2, 0, 53, 500, 0, 2, 0, 0 };      // wave, mode, shape (unused), drive; v0.1.4 lock, division, group, phase
-static const int more_hi[8] = { 3, 1, 100, 1000, 1, 6, 2, 3 };
+static int more_v[10] = { 2, 0, 53, 500, 0, 2, 0, 0, 0, 0 };   // wave, mode, shape (unused), drive; v0.1.4 lock, division, group, phase; v0.1.6 wide, input
+static const int more_hi[10] = { 3, 1, 100, 1000, 1, 6, 2, 3, 1, 2 };
 static unsigned short fb[224][480];
 static std::string said;                                   // what the page painted, as text
 static unsigned last_band, last_edge, last_bolt;           // the flag's colours in the last frame
@@ -39,7 +46,7 @@ extern "C" void op1f_log(int, const char*, int, const char* format, ...) {
 }
 extern "C" void op1f_paint_box(void* canvas, int x, int y, int w, int h, unsigned colour) {
     at_canvas(canvas);
-    if (x == GPP_BAR_X && w == GPP_BAR_W && h == 2) ++bar_boxes;
+    if (y == GPP_LOW_VALUE_Y + GPP_NUM_DY && w == GPP_BAR_W && h == GPP_NUM_H) ++bar_boxes;   // v0.1.7: MIX's upright lines
     if (y == GPP_FLAG_Y + GPP_BAND_Y0 && x == GPP_FLAG_X) {
         if (w == GPP_FLAG_S && h == GPP_BAND_Y1 - GPP_BAND_Y0) band_fill = colour; else last_band = colour;
     }
@@ -56,11 +63,16 @@ extern "C" void op1f_paint_mask(void* canvas, int x, int y, int w, int h, const 
     }
     for (int i = 0; i < (int)(sizeof(GPP_GLYPH) / sizeof(GPP_GLYPH[0])); ++i) if (GPP_GLYPH[i].cover == cover) said += GPP_GLYPH_CHARS[i];
     for (int i = 0; i < (int)(sizeof(GPP_MGLYPH) / sizeof(GPP_MGLYPH[0])); ++i) if (GPP_MGLYPH[i].cover == cover) said += GPP_MGLYPH_CHARS[i];
-    static const char* const WD[] = { "SPEED", "DEPTH", "BIAS", "MIX", "WAVE", "MODE", "HEADROOM", "SYNC", "PHASE RST" };
+    static const char* const WD[] = { "RATE", "DEPTH", "BIAS", "MIX", "MODE", "DRIVE", "SYNC", "PHASE RST" };
     static_assert(sizeof(WD) / sizeof(WD[0]) == GPW_COUNT, "the test's words are the page's");
     for (int i = 0; i < GPW_COUNT; ++i) if (GPP_WORD[i].cover == cover) { said += " <"; said += WD[i]; said += "> "; }
+    static const char* const TG[] = { "WIDE", "INPUT", "IN+SIG" };   // v0.1.6: the tags and icons
+    static_assert(sizeof(TG) / sizeof(TG[0]) == GPT_COUNT, "the test's tags are the page's");
+    for (int i = 0; i < GPT_COUNT; ++i) if (GPP_TAG[i].cover == cover) { said += " {"; said += TG[i]; said += "} "; }
+    static const char* const IC[] = { "mic", "headset", "line", "closed" };
+    for (int i = 0; i < GPI_COUNT; ++i) if (GPP_ICON_PIC[i] == cover) { said += " ("; said += IC[i]; said += (colour == RED ? " red" : ""); said += ") "; }
     static const char* const WV[] = { "RISE", "FALL", "TRI", "SQUARE" };
-    for (int i = 0; i < 4; ++i) if (GPP_WAVE[i] == cover) { said += " ["; said += WV[i]; said += "] "; }
+    for (int i = 0; i < 4; ++i) if (GPP_WAVE[i] == cover) { said += " ["; said += WV[i]; said += "] "; if (x < 148 && x + w > 148) said += " !logo-over-flag! "; }
     for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i) {
         int cvr = cover[j * stride + i]; if (!cvr) continue;
         int xx = x + i, yy = y + j; if (xx < 0 || xx >= 480 || yy < 0 || yy >= 224) continue;
@@ -97,12 +109,12 @@ static int fails = 0, passes = 0;
 // ---- helpers
 static int left[64], right_[64];
 static int state_mem[64];
-static int more_block[8];
+static int more_block[10];
 static unsigned block_period = 60211200u, block_playing = 0;   // v0.1.4: 120 BPM, the tape stopped
-static void run_block(unsigned place, int fresh, double amp, int with_more = 1, unsigned more_count = 8) {
+static void run_block(unsigned place, int fresh, double amp, int with_more = 1, unsigned more_count = 10) {
     static long ph = 0;
     for (int i = 0; i < 64; ++i) { left[i] = right_[i] = (int)lrint(amp * sin(ph * 0.05) * 2147483647.0); ++ph; }
-    for (int i = 0; i < 8; ++i) more_block[i] = more_v[i];
+    for (int i = 0; i < 10; ++i) more_block[i] = more_v[i];
     Op1fEffectBlockMore m; memset(&m, 0, sizeof m);
     Op1fEffectBlock& b = m.block;
     b.bytes = with_more ? sizeof m : sizeof b; b.place = place; b.frames = 64; b.left = left; b.right = right_; b.values = knob;
@@ -169,7 +181,7 @@ static void held_test() {
         // clipping, switched off, the division that plays
         int busy = (n / 200) % 3 == 1;
         if (busy || hrnd(40) == 0) knob[hrnd(4)] = (int)hrnd(1001) * (hrnd(2) ? 1 : 8);
-        if (hrnd(60) == 0) { int i = (int)hrnd(8); more_v[i] = (int)hrnd((unsigned)more_hi[i] + 1); }
+        if (hrnd(60) == 0) { int i = (int)hrnd(10); more_v[i] = (int)hrnd((unsigned)more_hi[i] + 1); }
         if (hrnd(90) == 0) shift = !shift;
         if (hrnd(150) == 0) how = hrnd(4) ? OP1F_SHOWN_UP : (OP1F_SHOWN_UP | OP1F_SHOWN_OFF);
         lamp_led[0] = (n / (3 + (int)(knob[0] >> 9))) & 1;
@@ -229,19 +241,19 @@ int main() {
     turn(1, -STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
     CHECK(more_v[MORE_MODE] == 0, "shift + ochre: MODE back to VCA");
     turn(2, 2 * STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
-    CHECK(more_v[MORE_PHASE] == 2 && knob[KNOB_BIAS] == 700 && more_v[MORE_SHAPE] == 53, "shift + grey: PHASE RST a step a detent (FREE -> BARS: %d); BIAS and SHAPE untouched", more_v[MORE_PHASE]);
+    CHECK(more_v[MORE_PHASE] == 3 && knob[KNOB_BIAS] == 700 && more_v[MORE_SHAPE] == 53, "shift + grey (v0.1.7): FREE -> NOTES (3: %d); BIAS and SHAPE untouched", more_v[MORE_PHASE]);
     turn(2, 6 * STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
     CHECK(more_v[MORE_PHASE] == 3, "shift + grey: stops at NOTES (%d)", more_v[MORE_PHASE]);
     turn(2, -9 * STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
     CHECK(more_v[MORE_PHASE] == 0, "shift + grey: back to FREE (%d)", more_v[MORE_PHASE]);
     for (int i = 0; i < 30; ++i) { turn(3, STEP, 1); frame(1, 0, OP1F_SHOWN_UP, 500); }
-    CHECK(more_v[MORE_DRIVE] == 350, "shift + red: HEADROOM up, 0.0 -> +7.2 dB (DRIVE 500 -> 350) in 30 slow detents (%d)", more_v[MORE_DRIVE]);
+    CHECK(more_v[MORE_DRIVE] == 650, "shift + red: DRIVE up (v0.1.6: clockwise more), 0.0 -> +3.6 dB (DRIVE 500 -> 650) in 30 slow detents (%d)", more_v[MORE_DRIVE]);
     turn(3, STEP / 2, 1); frame(1, 0, OP1F_SHOWN_UP, 500);
-    CHECK(more_v[MORE_DRIVE] == 350, "half a detent does nothing yet");
+    CHECK(more_v[MORE_DRIVE] == 650, "half a detent does nothing yet");
     turn(3, STEP / 2, 1); frame(1, 0, OP1F_SHOWN_UP, 500);
-    CHECK(more_v[MORE_DRIVE] == 345, "the other half makes the step (%d)", more_v[MORE_DRIVE]);
+    CHECK(more_v[MORE_DRIVE] == 655, "the other half makes the step (%d)", more_v[MORE_DRIVE]);
     for (int i = 0; i < 6; ++i) { turn(3, -2 * STEP, 1); frame(1, 0, OP1F_SHOWN_UP, 16); }
-    CHECK(more_v[MORE_DRIVE] > 345 + 12 * 5 + 20, "shift + red: a fast turn down accelerates (DRIVE 345 -> %d in 12 detents)", more_v[MORE_DRIVE]);
+    CHECK(more_v[MORE_DRIVE] < 655 - 12 * 5 - 20, "shift + red: a fast turn down accelerates (DRIVE 655 -> %d in 12 detents)", more_v[MORE_DRIVE]);
     turn(3, 5 * STEP, 1); frame(0, 0, 0);                  // page not up: the turns are not ours
     more_v[MORE_DRIVE] = 655;
     frame(1, 0, OP1F_SHOWN_UP);
@@ -253,7 +265,7 @@ int main() {
     lamp_led[0] = 1; lamp_peak[0] = 12000; lamp_clip[0] = 0;
     frame(0, 0, OP1F_SHOWN_UP);
     printf("     page: %s\n", said.c_str());
-    CHECK(said.find("<SPEED>") != std::string::npos && said.find("3.53Hz") != std::string::npos, "page: SPEED in hertz, with Hz (3600 -> 3.53Hz)");
+    CHECK(said.find("<RATE>") != std::string::npos && said.find("3.53Hz") != std::string::npos, "page: SPEED in hertz, with Hz (3600 -> 3.53Hz)");
     { char t[12]; volts_text(t, GZ_BIAS_V[700]);
       CHECK(said.find("<BIAS>") != std::string::npos && said.find(t) != std::string::npos, "page: BIAS 700 shown in volts (%s)", t); }
     CHECK(said.find("<DEPTH>") != std::string::npos && said.find("60") != std::string::npos, "page: DEPTH 600 shown as 60");
@@ -273,9 +285,10 @@ int main() {
     frame(1, 0, OP1F_SHOWN_UP);
     printf("     shift page: %s\n", said.c_str());
     CHECK(said.find("[TRI]") != std::string::npos && said.find("<SHAPE>") == std::string::npos && said.find("<PHASE RST>") != std::string::npos
-          && said.find("FREE") != std::string::npos, "shift page: the triangle's picture; PHASE RST FREE in SHAPE's place (no SHAPE)");
-    CHECK(said.find("VCA") != std::string::npos && said.find("<HEADROOM>") != std::string::npos && said.find("0.0dB") != std::string::npos,
-          "shift page: MODE VCA and HEADROOM in dB (DRIVE 500: 0.0dB)");
+          && said.find("FREE") != std::string::npos, "shift page: the triangle's logo; PHASE RST FREE in SHAPE's place (no SHAPE)");
+    CHECK(said.find("<RATE>") != std::string::npos && said.find("Hz") != std::string::npos, "shift page (v0.1.7): the rate shown, RATE and Hz, beside the wave's logo");
+    CHECK(said.find("VCA") != std::string::npos && said.find("<DRIVE>") != std::string::npos && said.find("0.0dB") != std::string::npos,
+          "shift page: MODE VCA and DRIVE in dB (DRIVE 500: 0.0dB)");
     save("page_shift.raw");
     more_v[MORE_MODE] = 1; more_v[MORE_WAVE] = 3; frame(1, 0, OP1F_SHOWN_UP);
     CHECK(said.find("VCF") != std::string::npos && said.find("[SQUARE]") != std::string::npos, "shift page: VCF and the square");
@@ -328,22 +341,23 @@ int main() {
           if (fabs(got - want) > 0.0051) ok = 0; }
       CHECK(ok, "page: BIAS in volts, its wiper's, to the hundredth at every value (+2.94 .. -8.30 V)"); }
     { int ok = 1; char t[12];
-      for (int d = 0; d <= 1000; ++d) { db_text(t, drive_tenths_db(d)); double want = (d - 500) * 0.048, got = atof(t);
+      for (int d = 0; d <= 1000; ++d) { db_text(t, drive_tenths_db(d)); double want = (d - 500) * 0.024, got = atof(t);
           if (fabs(got - want) > 0.051) ok = 0; }
-      db_text(t, headroom_tenths_db(0)); if (strcmp(t, "24.0dB")) ok = 0;
-      db_text(t, headroom_tenths_db(1000)); if (strcmp(t, "-24.0dB")) ok = 0;
-      CHECK(ok, "page: HEADROOM in dB, DRIVE's opposite (+24.0 at DRIVE 0 .. -24.0 at 1000, to the tenth at every value)"); }
-    more_v[MORE_DRIVE] = 0; frame(1, 0, OP1F_SHOWN_UP);
-    CHECK(said.find("24.0dB") != std::string::npos && said.find("-24.0dB") == std::string::npos, "shift page: DRIVE 0 shown as HEADROOM 24.0dB");
-    CHECK(bar_boxes == 0, "shift page: HEADROOM has no bar, the value only (%d bar lines)", bar_boxes);
+      db_text(t, drive_tenths_db(0)); if (strcmp(t, "-12.0dB")) ok = 0;
+      db_text(t, drive_tenths_db(1000)); if (strcmp(t, "12.0dB")) ok = 0;
+      db_text(t, drive_tenths_db(500)); if (strcmp(t, "0.0dB")) ok = 0;
+      CHECK(ok, "page: DRIVE in dB (v0.1.6: -12.0 at 0 .. 12.0 at 1000, 0.0 at 500, to the tenth at every value)"); }
+    more_v[MORE_DRIVE] = 1000; frame(1, 0, OP1F_SHOWN_UP);
+    CHECK(said.find("<DRIVE>") != std::string::npos && said.find("12.0dB") != std::string::npos && said.find("-12.0dB") == std::string::npos, "shift page: DRIVE 1000 shown as DRIVE 12.0dB");
+    CHECK(bar_boxes == 0, "shift page: DRIVE has no bar, the value only (%d bar lines)", bar_boxes);
     frame(0, 0, OP1F_SHOWN_UP);
     CHECK(bar_boxes == GPP_BAR_LINES, "main page: MIX keeps its bar (%d lines)", bar_boxes);
     frame(1, 0, OP1F_SHOWN_UP);
     { int stray = 0; for (int y = 0; y < 224; ++y) for (int x = GPP_FLAG_X + GPP_FLAG_S; x < GPP_RIGHT_X - 124; ++x) if (fb[y][x]) ++stray;
       CHECK(stray == 0, "shift page: nothing between the flag and the right slot (%d pixels)", stray); }
-    more_v[MORE_DRIVE] = 1000; frame(1, 0, OP1F_SHOWN_UP);
+    more_v[MORE_DRIVE] = 0; frame(1, 0, OP1F_SHOWN_UP);
     { int stray = 0; for (int y = 0; y < 224; ++y) for (int x = GPP_FLAG_X + GPP_FLAG_S; x < GPP_RIGHT_X - 124; ++x) if (fb[y][x]) ++stray;
-      CHECK(said.find("-24.0dB") != std::string::npos && stray == 0, "shift page: -24.0dB, the widest, clear of the flag (%d pixels)", stray); }
+      CHECK(said.find("-12.0dB") != std::string::npos && stray == 0, "shift page: -12.0dB, the widest, clear of the flag (%d pixels)", stray); }
     more_v[MORE_DRIVE] = 500;
     CHECK(lines_ever == 0, "the page paints no lines at all (%d)", lines_ever);
 
@@ -384,9 +398,9 @@ int main() {
       n = 0; knob[KNOB_MIX] = 1000; frame(0, 0, OP1F_SHOWN_UP, 500);
       while (knob[KNOB_MIX] > 0 && n < 1000) { turn(3, -STEP, 0); frame(0, 0, OP1F_SHOWN_UP, 500); ++n; }
       CHECK(n == 200, "MIX: 200 slow detents from 1000 to 0 (%d)", n);
-      n = 0; more_v[MORE_DRIVE] = 1000; frame(1, 0, OP1F_SHOWN_UP, 500);
-      while (more_v[MORE_DRIVE] > 0 && n < 1000) { turn(3, STEP, 1); frame(1, 0, OP1F_SHOWN_UP, 500); ++n; }
-      CHECK(n == 200, "HEADROOM: 200 slow detents from -24 to +24 dB (%d)", n); more_v[MORE_DRIVE] = 500; }
+      n = 0; more_v[MORE_DRIVE] = 0; frame(1, 0, OP1F_SHOWN_UP, 500);
+      while (more_v[MORE_DRIVE] < 1000 && n < 1000) { turn(3, STEP, 1); frame(1, 0, OP1F_SHOWN_UP, 500); ++n; }
+      CHECK(n == 200, "DRIVE: 200 slow detents clockwise from -12 to +12 dB (%d)", n); more_v[MORE_DRIVE] = 500; }
     knob[KNOB_BIAS] = 0; frame(0, 0, OP1F_SHOWN_UP, 500);
     for (int i = 0; i < 10; ++i) { turn(2, 3 * STEP, 0); frame(0, 0, OP1F_SHOWN_UP, 16); }
     CHECK(knob[KNOB_BIAS] > 30 * 5 * 3, "BIAS: a fast spin accelerates (30 detents: %d, slow would be 150)", knob[KNOB_BIAS]);
@@ -405,9 +419,10 @@ int main() {
     frame(0, 0, OP1F_SHOWN_UP);
     CHECK(more_v[MORE_LOCK] == 1, "blue click: the LFO locked");
     printf("     page: %s\n", said.c_str());
-    CHECK(said.find("<SYNC>") != std::string::npos && said.find("1/4") != std::string::npos && said.find("<SPEED>") == std::string::npos,
+    CHECK(said.find("<SYNC>") != std::string::npos && said.find("1/4") != std::string::npos && said.find("<RATE>") == std::string::npos,
           "page locked: SYNC and the division (1/4) in SPEED's place");
-    CHECK(click(KEY_BLUE_CLICK, 1) == 0, "shift + blue click: left to the unit");
+    CHECK(click(KEY_BLUE_CLICK, 1) == 1, "shift + blue click: the pack's (v0.1.6: WIDE; tested below)");
+    frame(0, 0, OP1F_SHOWN_UP); more_v[MORE_WIDE] = 0;
     knob[KNOB_SPEED] = 3600; turn(0, 2 * STEP, 0); frame(0, 0, OP1F_SHOWN_UP, 500);
     CHECK(more_v[MORE_DIV] == 4 && knob[KNOB_SPEED] == 3600, "locked: blue turns step the division, one a detent (1/4 -> %s), SPEED kept", more_v[MORE_DIV] == 4 ? "1/16" : "?");
     for (int i = 0; i < 6; ++i) { turn(0, 3 * STEP, 0); frame(0, 0, OP1F_SHOWN_UP, 16); }
@@ -415,7 +430,8 @@ int main() {
     turn(0, -20 * STEP, 0); frame(0, 0, OP1F_SHOWN_UP, 500);
     CHECK(more_v[MORE_DIV] == 0, "locked: and down to a bar (%d)", more_v[MORE_DIV]);
     more_v[MORE_DIV] = 4;
-    CHECK(click(KEY_RED_CLICK, 1) == 0, "shift + red click: left to the unit (v0.1.4 beta)");
+    CHECK(click(KEY_RED_CLICK, 1) == 1, "shift + red click: the pack's (v0.1.6: INPUT; tested below)");
+    frame(0, 0, OP1F_SHOWN_UP); more_v[MORE_INPUT] = 0;
     CHECK(click(KEY_RED_CLICK, 0) == 1, "red click while locked: taken");
     frame(0, 0, OP1F_SHOWN_UP);
     CHECK(more_v[MORE_GROUP] == 1 && said.find("1/16.") != std::string::npos, "red click: dotted, shown 1/16. (%s)", said.c_str());
@@ -438,21 +454,19 @@ int main() {
       CHECK(st->lk_on && st->lk_n == (gz_u32)22050 * 256, "locked: a quarter at 120 BPM is a cycle of 22,050 samples (%u / 256)", st->lk_n); }
     // PHASE RST
     CHECK(click(KEY_OCHRE_CLICK, 1) == 0, "shift + ochre click: left to the unit (v0.1.4 beta)");
-    turn(2, STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
-    CHECK(more_v[MORE_PHASE] == 1 && said.find("@START") != std::string::npos, "shift + grey: PHASE RST START, with the metronome");
-    save("page_shift_sync.raw");
-    { GzState* st = (GzState*)state_mem; block_playing = 0; run_block(0, 0, 0.3); run_block(0, 0, 0.3);
-      block_playing = 1; run_block(0, 0, 0.3);
-      CHECK(st->lk_ph == 16u * 1024u, "START: the tape's start sets the cycle back (phase one block in: %u)", st->lk_ph); }
-    turn(2, STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
-    CHECK(more_v[MORE_PHASE] == 2 && said.find("BARS") != std::string::npos, "shift + grey: BARS");
-    { GzState* st = (GzState*)state_mem; tape.flags = OP1F_TAPE_PLAYS | OP1F_TAPE_NORMAL | OP1F_TAPE_MOVES; tape.place = 22050 * 5 + 1000;
-      int asked = tape_asked; run_block(0, 0, 0.3);
-      CHECK(tape_asked == asked + 1 && st->lk_ph == (1000u + 64u) * 256u, "BARS: the tape's place read, the phase on its grid (%u)", st->lk_ph);
-      tape.flags = OP1F_TAPE_PLAYS | OP1F_TAPE_REVERSE | OP1F_TAPE_MOVES; gz_u32 was = st->lk_ph; run_block(0, 0, 0.3);
-      CHECK(st->lk_ph == was + 16u * 1024u, "BARS: the tape backwards: the phase runs on");
-      more_v[MORE_PHASE] = 0; asked = tape_asked; run_block(0, 0, 0.3);
-      CHECK(tape_asked == asked, "FREE: the tape is not asked"); more_v[MORE_PHASE] = 2; tape.flags = 0; }
+    // v0.1.7: START and BARS gone; an older sound's 1 / 2 shows and plays FREE, and the tape is never asked
+    { GzState* st = (GzState*)state_mem; int asked = tape_asked;
+      for (int old = 1; old <= 2; ++old) {
+        more_v[MORE_PHASE] = old; frame(1, 0, OP1F_SHOWN_UP);
+        int shown = said.find("FREE") != std::string::npos && said.find("NOTES") == std::string::npos;
+        block_playing = 0; run_block(0, 0, 0.3); gz_u32 was = st->lk_ph; block_playing = 1;
+        tape.flags = OP1F_TAPE_PLAYS | OP1F_TAPE_NORMAL | OP1F_TAPE_MOVES; tape.place = 22050 * 5 + 1000; run_block(0, 0, 0.3);
+        CHECK(shown && (st->lk_ph == was + 16u * 1024u || st->lk_ph + st->lk_n == was + 16u * 1024u) && tape_asked == asked,
+              "phase %d (v0.1.6's %s): shown FREE, plays FREE (the tape's start does not set it back), the tape not asked", old, old == 1 ? "START" : "BARS");
+        tape.flags = 0; }
+      turn(2, -STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(more_v[MORE_PHASE] == 0, "shift + grey back from an old START / BARS: FREE (%d)", more_v[MORE_PHASE]);
+      save("page_shift_sync.raw"); }
     turn(2, STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
     CHECK(more_v[MORE_PHASE] == 3 && said.find("NOTES") != std::string::npos, "shift + grey: NOTES");
     { GzState* st = (GzState*)state_mem; run_block(0, 0, 0.3);
@@ -463,11 +477,12 @@ int main() {
       CHECK(st->lk_ph == 16u * 1024u, "NOTE: a synth note sets it back (%u)", st->lk_ph);
       n.what = OP1F_NOTE_ENDS; gristle_note(&n); was = st->lk_ph; run_block(0, 0, 0.3);
       CHECK(st->lk_ph == was + 16u * 1024u, "NOTE: a note's end does not"); }
+    save("page_shift_notes.raw");
     turn(2, -3 * STEP, 1); frame(1, 0, OP1F_SHOWN_UP);
     CHECK(more_v[MORE_PHASE] == 0, "shift + grey: back to FREE");
     // unlock
     click(KEY_BLUE_CLICK, 0); frame(0, 0, OP1F_SHOWN_UP);
-    CHECK(more_v[MORE_LOCK] == 0 && said.find("<SPEED>") != std::string::npos, "blue click again: free, SPEED in Hz again");
+    CHECK(more_v[MORE_LOCK] == 0 && said.find("<RATE>") != std::string::npos, "blue click again: free, SPEED in Hz again");
     run_block(0, 0, 0.3);
     CHECK(lamp_div[0] == -1, "free: no division plays");
     frame(1, 0, OP1F_SHOWN_UP);
@@ -480,8 +495,8 @@ int main() {
       int want = gz_bias_clean(&v, knob[KNOB_SPEED]);
       CHECK(knob[KNOB_BIAS] == want && abs(gz_gate_mid(&v, knob[KNOB_SPEED], want) - (int)GZ_GATE_CLEAN) < (1 << 24) / 50,
             "shift + grey click: BIAS clean, %d (the gate's swing centred on -1.5 V)", knob[KNOB_BIAS]); }
-    CHECK(click(KEY_GREY_CLICK, 0) == 0 && click(KEY_OCHRE_CLICK, 0) == 0 && click(KEY_OCHRE_CLICK, 1) == 0 && click(KEY_RED_CLICK, 1) == 0,
-          "grey and ochre clicks, shift + ochre and shift + red clicks: left to the unit");
+    CHECK(click(KEY_GREY_CLICK, 0) == 0 && click(KEY_OCHRE_CLICK, 0) == 0 && click(KEY_OCHRE_CLICK, 1) == 0,
+          "grey and ochre clicks, shift + ochre click: left to the unit");
     { int was = knob[KNOB_BIAS]; click(KEY_GREY_CLICK, 1); frame(0, 0, 0); knob[KNOB_BIAS] = 0; frame(1, 0, OP1F_SHOWN_UP);
       CHECK(knob[KNOB_BIAS] == 0, "a click made while the page is down is dropped (%d)", knob[KNOB_BIAS]); knob[KNOB_BIAS] = was; }
     // an old sound: four more values only
@@ -492,6 +507,66 @@ int main() {
     { GzState* st = (GzState*)state_mem; more_v[MORE_SHAPE] = 0; run_block(0, 1, 0.3); for (int i = 0; i < 300; ++i) run_block(0, 0, 0.3); int a = st->tri;
       more_v[MORE_SHAPE] = 100; run_block(0, 1, 0.3); for (int i = 0; i < 300; ++i) run_block(0, 0, 0.3);
       CHECK(st->tri == a, "SHAPE fixed: the old more value changes nothing"); more_v[MORE_SHAPE] = 53; }
+    // ---- v0.1.6: SPEED's WIDE range on shift + blue click
+    { knob[KNOB_SPEED] = 8000; more_v[MORE_WIDE] = 0;
+      CHECK(click(54, 1) == 1, "WIDE: shift + blue click is the pack's"); frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(more_v[MORE_WIDE] == 1 && said.find("{WIDE}") != std::string::npos && said.find("logo-over-flag") == std::string::npos, "WIDE: shift + blue click switches it on, WIDE beside RATE and the logo clear of the flag on the shift page (%d)", more_v[MORE_WIDE]);
+      save("page_shift_wide.raw");
+      frame(0, 0, OP1F_SHOWN_UP);
+      CHECK(said.find("<RATE>") != std::string::npos && said.find("{WIDE}") != std::string::npos && said.find("99.0Hz") != std::string::npos, "WIDE: SPEED 8000 shows 99.0Hz, WIDE beside RATE");
+      save("page_wide.raw");
+      run_block(0, 1, 0.3); GzState* st = (GzState*)state_mem; int up_w = 0; for (int i = 0; i < 4; ++i) run_block(0, 0, 0.3);
+      up_w = gz_speed_tab(gz_up_tab(1), 8000);
+      CHECK(up_w == GZ_SPEED_UP_W[1000] && st->magic == (gz_u32)GZ_MAGIC, "WIDE: the sound takes WIDE's table");
+      more_v[MORE_LOCK] = 1; frame(0, 0, OP1F_SHOWN_UP);
+      CHECK(said.find("<SYNC>") != std::string::npos && said.find("{WIDE}") != std::string::npos, "WIDE: the tag beside SYNC while locked");
+      more_v[MORE_WAVE] = 3; frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(said.find("<SYNC>") != std::string::npos && said.find("{WIDE}") != std::string::npos && said.find("[SQUARE]") != std::string::npos && said.find("logo-over-flag") == std::string::npos,
+            "shift page (v0.1.7): SYNC, WIDE and the logo, the widest label row, clear of the flag");
+      save("page_shift_sync_wide.raw"); more_v[MORE_WAVE] = 2; more_v[MORE_LOCK] = 0;
+      click(54, 1); frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(more_v[MORE_WIDE] == 0 && said.find("{WIDE}") == std::string::npos, "WIDE: and off again, no tag");
+      click(54, 0); frame(0, 0, OP1F_SHOWN_UP);
+      CHECK(more_v[MORE_WIDE] == 0 && more_v[MORE_LOCK] == 1, "WIDE: a blue click without shift is still the lock"); click(54, 0); frame(0, 0, OP1F_SHOWN_UP);
+      knob[KNOB_SPEED] = 3600; }
+    // ---- v0.1.6: the INPUT modes on shift + red click (the live input as The Ring's EXT)
+    { more_v[MORE_INPUT] = 0; test_kind = 0; test_headset = 0;
+      for (int i = 0; i < 128; ++i) test_input[i] = (i & 1) ? -0x20000000 : 0x30000000;      // L +0.375, R -0.25
+      CHECK(click(57, 1) == 1, "INPUT: shift + red click is the pack's"); frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(more_v[MORE_INPUT] == 1, "INPUT: NORMAL -> INPUT (%d)", more_v[MORE_INPUT]);
+      int mix = knob[KNOB_MIX]; knob[KNOB_MIX] = 0;                 // MIX 0: the dry comes out, which is now the input
+      run_block(0, 1, 0.5); run_block(0, 0, 0.5);
+      int okl = 1; for (int i = 0; i < 64; ++i) if (abs(left[i] - 0x30000000) > 128 || abs(right_[i] + 0x20000000) > 128) okl = 0;
+      CHECK(okl && lamp_heard[0] == HEARD_INPUT, "INPUT: the block is the live input (the place's own sound not heard; MIX 0 shows the dry)");
+      frame(0, 0, OP1F_SHOWN_UP);
+      CHECK(said.find("(mic)") != std::string::npos && said.find("{INPUT}") != std::string::npos, "INPUT: the mic's icon and the tag beside MIX"); save("page_input_mic.raw");
+      click(57, 1); frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(more_v[MORE_INPUT] == 2, "INPUT: -> INPUT + SIGNAL (%d)", more_v[MORE_INPUT]);
+      test_kind = 1; run_block(0, 0, 0.5);
+      frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(said.find("(line)") != std::string::npos && said.find("{IN+SIG}") != std::string::npos && said.find("<DRIVE>") != std::string::npos, "INPUT + SIGNAL: line in's icon and the tag beside DRIVE on the shift page");
+      save("page_shift_input.raw");
+      for (int i = 0; i < 128; ++i) test_input[i] = 0x7fffffff;
+      int sum_ok = 1;
+      { int l0[64], r0[64]; for (int i = 0; i < 64; ++i) { l0[i] = 0x60000000; r0[i] = -5; }
+        gz_take_input_c(l0, r0, test_input, 64, 1); for (int i = 0; i < 64; ++i) if (l0[i] != 0x7fffffff || r0[i] != 0x7ffffffa) sum_ok = 0; }
+      CHECK(sum_ok, "INPUT + SIGNAL: the sum saturates at full scale");
+      test_kind = 2; run_block(0, 0, 0.5); frame(0, 0, OP1F_SHOWN_UP);
+      CHECK(lamp_heard[0] == HEARD_NO_INPUT && said.find("(closed red)") != std::string::npos && said.find("{IN+SIG}") != std::string::npos, "INPUT: no mic or line input open (radio): the signal plays, a red crossed socket");
+      save("page_no_input.raw");
+      click(57, 1); frame(1, 0, OP1F_SHOWN_UP);
+      CHECK(more_v[MORE_INPUT] == 0 && said.find("{IN") == std::string::npos, "INPUT: -> NORMAL, no tag (%d)", more_v[MORE_INPUT]);
+      run_block(0, 0, 0.5);
+      CHECK(lamp_heard[0] == HEARD_SIGNAL, "NORMAL: the place's sound");
+      more_v[MORE_INPUT] = 1; test_kind = 0; run_block(0, 0, 0.5, 1, 8);
+      CHECK(lamp_heard[0] == HEARD_SIGNAL, "a sound saved by v0.1.5 (eight more values): NORMAL, the input not read");
+      more_v[MORE_INPUT] = 0; knob[KNOB_MIX] = mix; test_kind = 0; }
+    // ---- v0.1.6: the level cap reaches the card's blocks (VCF hot, a quiet input)
+    { more_v[MORE_MODE] = 1; more_v[MORE_DRIVE] = 1000; knob[KNOB_BIAS] = 1000; knob[KNOB_DEPTH] = 1000; more_v[MORE_WAVE] = 0;
+      run_block(0, 1, 0.03); for (int i = 0; i < 400; ++i) run_block(0, 0, 0.03);
+      GzState* st = (GzState*)state_mem;
+      CHECK(st->cap_lg < 0, "level cap: acts at VCF, BIAS and DEPTH full, DRIVE +12 dB, a -30 dBFS sine (%.1f dB)", st->cap_lg / 65536.0 * 6.0206);
+      more_v[MORE_MODE] = 0; more_v[MORE_DRIVE] = 500; knob[KNOB_BIAS] = 700; knob[KNOB_DEPTH] = 600; more_v[MORE_WAVE] = 2; }
     held_test();
     printf("%d passed, %d failed\n", passes, fails);
     return fails != 0;

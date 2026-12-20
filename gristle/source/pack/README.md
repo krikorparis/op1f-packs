@@ -1,6 +1,84 @@
-# gristle: the Gristleizer for the OP-1 field (v0.1.5 BETA, by Krikor, 2026-12-17)
+# gristle: the Gristleizer for the OP-1 field (v0.1.7 BETA, by Krikor, 2026-12-20)
 
-**v0.1.5 beta** (card version 6, 2026-12-17; Krikor: the whole code in the OP-1's own form, optimized, the sound
+**v0.1.7 beta** (card version 8, 2026-12-20; TRANSFER_V017.md, Krikor's page requests and answers). The sound is
+v0.1.6's to the bit for FREE and NOTES (`../../test/phase_cut_check.cpp`: 4,000 cases, 96,000 blocks, 5.8 M frames
+against v0.1.6's gristle_dsp.h, kept in `../../test/v016_dsp/`: 0 samples and 0 state words differ, lk_play aside;
+a planted fault is caught); the assembly is unchanged (the phase reset is the block's C setup). Not built yet.
+- **RATE** in SPEED's place on the page and in the docs (the stored value keeps its name, `speed`).
+- **The rate on both pages**, with the LFO's wave as a small logo after the label (The Ring's size: 30 x 13 px, 1.6 px
+  line, white): `RATE [WIDE] ~`, `SYNC [WIDE] ~` while locked (Krikor: this order, both pages). Shift + blue turns still
+  step WAVE. The big wave pictures of the shift page are gone. The widest row (SYNC WIDE + logo) ends at x 142, the
+  flag at 148 (glue_test checks it).
+- **WIDE as big as the labels** (Roboto 17, white). INPUT / IN+SIG stay small tags.
+- **PHASE RST only FREE and NOTES** (shift + grey: a turn right NOTES, left FREE). START and BARS are gone: the stored
+  value keeps its range 0..3 (more values are raw), NOTES stays 3, and an older sound's 1 (START) or 2 (BARS) reads
+  and plays FREE (Krikor's pick). The tape's place is no longer read (`op1f_tape_now` gone from the pack; GzClock
+  without tape_ok / tape_place; GzState's lk_play kept unread, the state's layout is the assembly's). The medium
+  glyphs are only FREE / NOTES' letters (the metronome gone).
+- **The bottom row lowered** (labels 140, values 162; were 122 / 144): its values end 24 px over the screen's bottom,
+  as the top labels begin 25 px under its top. **MIX a horizontal bar**: 12 upright lines (2 px, pitch 5) in the
+  value's rows, right-aligned, lit from the left; INPUT's tag and icon still beside MIX and DRIVE.
+- **`cycles` 60,000** (was 80,000; Krikor). v0.1.6's unit log (2026-12-20 14.24.30): 45,678 / 45,328 / 45,114 at most
+  in the 3 periods printed, 34.4k on average, 0 over.
+- Log line: `gristle: version 8 ready (Gristleizer v0.1.7 BETA by Krikor: RATE WIDE, ..., PHASE RST FREE / NOTES; ...)`.
+- Tests: test_dsp 101/101, test_clock 14/14 (START / BARS's checks replaced by "an old 1 / 2 plays FREE"), glue_test
+  126/126, ASan / UBSan clean. Previews: `preview_v017_overview.png`, `preview_page_shift_wide.png`,
+  `preview_page_shift_sync_wide.png`, `preview_page_shift_notes.png` (the others redrawn).
+
+**v0.1.6 beta** (card version 7, 2026-12-20; TRANSFER_V016.md, Krikor's decisions of 2026-12-20). Built in the cloud
+with the same toolchain as open-field's (crush.pack rebuilt to its recorded hash); **not yet run on the unit**. Every
+change below changes the sound on purpose; v0.1.5's sources and pack: `../../_archive/v0.1.5_beta/`.
+- **SPEED's range, NORMAL / WIDE (shift + blue click).** NORMAL is today's law, 0.01 .. 39 Hz, to the bit (GZ_SPEED_UP
+  etc. unchanged). WIDE (Krikor: "two modes, normal not indicated, wide in small white text"; law: ours scaled): IC3A's
+  charging current x 2.5598 (`gz_wide_k()` in `ref/gz_ref.c`, solved so that SPEED 8000 is 99.00 Hz, the V3 Tabletop's
+  top), the reset unchanged: 0.036 Hz (the creep) .. 2.56 Hz at 1000 .. 10.0 Hz at 4000 .. 99 Hz. Tables
+  GZ_SPEED_UP_W / GZ_SPEED_AC_W / GZ_SPEED_HZ100_W; the take-back's rate axis and BIAS clean read the range's own.
+  Locked, the fastest division the LFO reaches follows the range: 1/64 up to about 146 BPM (NORMAL), about 370 BPM
+  (WIDE). A more value `wide` (8, at the end). The LFO stays a step every 4 samples; at 99 Hz the fall (reset) takes
+  about 11.6 samples (gz_lock_step's bound is 16). Page: a small white `WIDE` beside SPEED (SYNC while locked) and
+  beside WAVE on the shift page. Simulator: unchanged cost (VCA start values at WIDE's top 25,601 cycles a call).
+- **DRIVE in HEADROOM's place, -12.0 .. +12.0 dB** (shift + red turn, clockwise more; Krikor's option i). 0 dB is the
+  old middle (500); the more value keeps 0..1000, now 0.024 dB a step (GZ_DRIVE_DB in `ref/gz_ref.h`): a sound saved
+  with v0.1.5 at the ends comes back 12 dB nearer the middle. Tables regenerated: GZ_DRIVE_VFS(15), GZ_OUT_LG_VCA/VCF,
+  GZ_BACK_LG (every other table the same). Shown as `DRIVE  -12.0dB` (no '+', as before).
+- **The level cap, +9 dB, VCA and VCF** (Krikor: "the effect must never bring very high levels"). After each block, its
+  dry peak and its wet peak (after the take-back, the cap taken off again) move two followers (attack 10 ms, release
+  200 ms, a block at a time); the next block's take-back gets `-(wet - dry - 9 dB)` when that is above 0 (the gain only
+  ever down). Below -60 dBFS of dry the cap is held as it is (a tail keeps its gain). Before MIX and the soft clipper
+  (unchanged). `gz_cap_after` in gristle_dsp.h; the reference has the same (`GzRefKnobs.cap`). Measured
+  (`../../test/level_cap_probe.cpp`: 2 modes x 4 waves x DEPTH x BIAS x DRIVE x SPEED x 5 signals at 0 .. -30 dBFS, the
+  cap's own followers on the output): before the cap (DRIVE already +-12) VCA most +10.4 dB over the dry, VCF +18.5 dB
+  (VCF, BIAS high, DRIVE full, quiet inputs); with it the followers' excess is held at +9.0, and only a block's lag at a
+  sharp onset passes (VCA most +9.4 dB, VCF +13.2 dB for 1 .. 3 blocks, 1.5 .. 4.5 ms; VCF 99.9 % of the time under
+  +10.5 dB). Cost: the dry's peak in the frame loop and the block's followers: +741 cycles a call at the start values
+  (3 %).
+- **INPUT modes (shift + red click)**: NORMAL -> INPUT -> INPUT + SIGNAL -> NORMAL, a more value `input` (9). INPUT:
+  the unit's live input (mic, the headset's mic or line in) goes through the pedal in place of the place's own sound
+  (which is not heard); INPUT + SIGNAL: their sum, saturating. As The Ring's EXT (v0.13): OS 1.7.3's input block read
+  at 0x119025a0 (64 frames, L/R interleaved, Q1.31) and its kind at 0x11902e48 (0 mic, 1 line in; radio, USB and
+  resampling are not taken), read only; the pack is for OS 1.7.3 only (its catalog entry already says so). With no mic
+  or line input open, the place's sound goes through as in NORMAL (The Ring's fall-back) and the page shows a red
+  crossed socket. The unit's own monitoring of the input stays audible (the pack cannot mute it, as found with The
+  Ring). Page: the input's icon (mic, headset, line) and a small `INPUT` / `IN+SIG` beside MIX and beside DRIVE (the
+  click is made with shift held). Before the block: `gz_take_input`, in assembly on the unit (`gz_take_bfin`, The
+  Ring's routine): +325 cycles a call (INPUT), +571 (INPUT + SIGNAL).
+- Previews: `preview_page_wide.png`, `preview_page_input_mic.png`, `preview_page_shift_input.png`,
+  `preview_page_no_input.png` (the others redrawn: HEADROOM -> DRIVE).
+- Assembly regenerated (`../../opt/asm/gen_bfin.py`: the dry's peak; gz_take_bfin) and proved against the new C: see
+  `../../opt/asm/README.md`, "v0.1.6". Simulator cycles a call: `../../opt/asm/README.md`.
+- Tests: test_dsp 101/101 (new: 3 WIDE presets and a capped hot VCF against the reference, WIDE's rates, the cap held
+  at +9.00 dB), test_clock 18/18 (WIDE's divisions and inverse), glue_test 127/127 (WIDE and INPUT clicks, tags and
+  icons, the input taken and summed, no input, an older sound reads NORMAL, the cap reaches the card's blocks), ASan /
+  UBSan clean. The pack wants only op1f_* names.
+- Log line: `gristle: version 7 ready (Gristleizer v0.1.6 BETA by Krikor: SPEED WIDE, DRIVE +-12 dB, the level cap +9
+  dB, INPUT modes (OS 1.7.3's input block); ...)`.
+- Not changed: the VCF (Krikor 2026-12-20, after `../../demo_vcf_range/`: A, today's), the soft clipper, `cycles`
+  (80,000 until the unit's log).
+
+The text below is v0.1.5's and older (where it speaks of HEADROOM or DRIVE +-24 dB, v0.1.6 above replaces it).
+
+
+**v0.1.5 beta** (card version 6, 2026-12-17; heading of v0.1.5: Krikor: the whole code in the OP-1's own form, optimized, the sound
 unchanged). Computer-tested only; not built or run on the unit yet.
 - **The sound: the same to the bit, its frames in hand-written Blackfin assembly.** On the unit each block's frames run
   in `gristle_bfin.h` (written by `../../opt/asm/gen_bfin.py`: `gz_frames_vca`, `gz_frames_vcf`, the LFO's step);

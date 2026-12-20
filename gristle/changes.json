@@ -1,18 +1,47 @@
-{"changes": [
-  {"version": 6, "date": "2026-12-17",
-    "items": [
-    "The sound runs in hand-written Blackfin assembly: the same sound to the bit, about half the cycles (simulator).",
-    "The page keeps its picture between frames and repaints only what changed.",
-    "Unused code removed."
-  ]},
-  {"version": 5, "date": "2026-12-15",
-    "items": [
-    "First beta, by Krikor.",
-    "Blue click locks the LFO to the tempo: SPEED steps 1 bar to 1/64; red click picks normal, dotted or triplet.",
-    "Shift + grey sets PHASE RST: FREE, START (tape start), BARS (the tape's bars) or NOTES (each note).",
-    "Shift + grey click sets BIAS clean: the LFO's swing centred in the circuit's working range.",
-    "SHAPE trimmer fixed where the triangle rises as long as it falls.",
-    "SPEED shown in Hz, BIAS in volts, HEADROOM (shift + red) in dB.",
-    "Low DEPTH and BIAS draw the band and the bolt as outlines."
-  ]}
-]}
+{
+  "changes": [
+    {
+      "version": 8,
+      "date": "2026-12-20",
+      "items": [
+        "SPEED is now called RATE. It is shown on both pages, with the LFO's wave as a small logo beside it.",
+        "WIDE is shown as big as the labels.",
+        "PHASE RST keeps FREE and NOTES only. A sound saved with START or BARS comes back as FREE.",
+        "MIX is a horizontal bar; the bottom row sits lower, mirroring the top row.",
+        "Fewer cycles declared (60,000), after the unit's measurements. The sound is unchanged."
+      ]
+    },
+    {
+      "version": 7,
+      "date": "2026-12-20",
+      "items": [
+        "Shift + blue click switches RATE's range: NORMAL (0.01 to 39 Hz) or WIDE (up to 99 Hz).",
+        "DRIVE is back on shift + red, -12 to +12 dB (was HEADROOM, -24 to +24 dB): a sound saved at the extremes comes back 12 dB nearer the middle.",
+        "A level cap keeps the effect at most about 9 dB louder than what goes in.",
+        "Shift + red click: INPUT puts the mic or line input through the effect in place of the sound; INPUT + SIGNAL adds them (OS 1.7.3)."
+      ]
+    },
+    {
+      "version": 6,
+      "date": "2026-12-17",
+      "items": [
+        "The sound runs in hand-written Blackfin assembly: the same sound to the bit, about half the cycles (simulator).",
+        "The page keeps its picture between frames and repaints only what changed.",
+        "Unused code removed."
+      ]
+    },
+    {
+      "version": 5,
+      "date": "2026-12-15",
+      "items": [
+        "First beta, by Krikor.",
+        "Blue click locks the LFO to the tempo: SPEED steps 1 bar to 1/64; red click picks normal, dotted or triplet.",
+        "Shift + grey sets PHASE RST: FREE, START (tape start), BARS (the tape's bars) or NOTES (each note).",
+        "Shift + grey click sets BIAS clean: the LFO's swing centred in the circuit's working range.",
+        "SHAPE trimmer fixed where the triangle rises as long as it falls.",
+        "SPEED shown in Hz, BIAS in volts, HEADROOM (shift + red) in dB.",
+        "Low DEPTH and BIAS draw the band and the bolt as outlines."
+      ]
+    }
+  ]
+}

@@ -164,6 +164,18 @@ int main(int argc, char** argv) {
         arr_i32("GZ_SPEED_AC", v, 1001, "SPEED 0..1000: the control network's gain at the LFO's rate (take-back only), Q30");
         for (int i = 0; i <= 1000; ++i) v[i] = lrint(gz_speed_hz(i / 1000.0) * 100);
         arr_i32("GZ_SPEED_HZ100", v, 1001, "SPEED 0..1000: the LFO's rate in hundredths of a hertz (the page)");
+        // v0.1.6: WIDE (shift + blue click): the same law with IC3A's current x k, the top at GZ_WIDE_TOP_HZ
+        double kw = gz_wide_k();
+        fprintf(out, "// v0.1.6 WIDE: IC3A's charging current x %.6f (SPEED's top %.2f Hz)\n", kw, gz_speed_hz_k(1.0, kw));
+        for (int i = 0; i <= 1000; ++i) {
+            double r = gz_taper_a(i / 1000.0), vsp = GZ_VNEG * r, rw = P_SPEED * r * (1 - r);
+            v[i] = Q24(-kw * (vsp - VOS_IC3A) / (R12 + rw) / C6 * T * 16);
+        }
+        arr_i32("GZ_SPEED_UP_W", v, 1001, "WIDE: SPEED 0..1000: the ramp's rise a sample, Q28");
+        for (int i = 0; i <= 1000; ++i) v[i] = Q30(ctl_ac(gz_speed_hz_k(i / 1000.0, kw), 0, 0));
+        arr_i32("GZ_SPEED_AC_W", v, 1001, "WIDE: SPEED 0..1000: the control network's gain at the LFO's rate (take-back only), Q30");
+        for (int i = 0; i <= 1000; ++i) v[i] = lrint(gz_speed_hz_k(i / 1000.0, kw) * 100);
+        arr_i32("GZ_SPEED_HZ100_W", v, 1001, "WIDE: SPEED 0..1000: the LFO's rate in hundredths of a hertz (the page)");
     }
     {
         long vb[1001], kb[1001], wbv[1001], wd[1001];
@@ -230,6 +242,19 @@ int main(int argc, char** argv) {
         arr_i32("GZ_OUT_LG_VCF", lg[1], 101, "DRIVE: VCF wet volts to full scale with the measured gain taken back, log2 Q16");
     }
     { long v[257]; for (int i = 0; i <= 256; ++i) v[i] = Q30(pow(2, i / 256.0) / 2); arr_i32("GZ_EXP2", v, 257, "2^(i/256) / 2, Q30"); }
+    // ---------------- v0.1.6: the level cap (Krikor 2026-12-20): the wet held at most GZ_CAP_DB over the dry, by
+    //   block-rate followers of the blocks' peaks (Q24 of full scale), compared in log2, before MIX and the soft clipper
+    {
+        long v[257]; for (int i = 0; i <= 256; ++i) v[i] = Q16(log2(1 + i / 256.0));
+        arr_i32("GZ_LOG2", v, 257, "log2(1 + i/256), Q16 (the level cap's followers)");
+        fprintf(out, "enum {\n");
+        fprintf(out, "  GZ_CAP_LG = %ld,                                     // the cap, %.1f dB, log2 Q16\n", Q16(GZ_CAP_DB / (20 * log10(2))), GZ_CAP_DB);
+        fprintf(out, "  GZ_CAP_ATT15 = %ld, GZ_CAP_REL15 = %ld,               // the followers a block of %d: attack %.0f ms, release %.0f ms, Q15\n",
+                lrint((1 - exp(-64 / (GZ_CAP_ATT * GZ_FS))) * 32768), lrint((1 - exp(-64 / (GZ_CAP_REL * GZ_FS))) * 32768), 64, GZ_CAP_ATT * 1000, GZ_CAP_REL * 1000);
+        fprintf(out, "  GZ_CAP_FLOOR = %ld,                                 // the dry's follower below %.0f dBFS (Q24): the cap held as it is\n",
+                Q24(pow(10, GZ_CAP_FLOOR_DB / 20)), GZ_CAP_FLOOR_DB);
+        fprintf(out, "};\n");
+    }
     fprintf(out, "\n#endif\n");
     fclose(out);
     return 0;
