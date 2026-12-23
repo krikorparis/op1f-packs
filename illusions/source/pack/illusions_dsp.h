@@ -759,10 +759,11 @@ static const unsigned short IL_RET_INC[128] = {0, 9511, 9004, 8523, 8068, 7638, 
 // v0.23 (Krikor) VEL: a note's velocity (0..127, taken once at its start) against a page's split and fade, Q16 (0..65536):
 // 0 under the fade, 65536 over it, an even ramp between (the fade centred on the split; fade 0: 65536 from the split up).
 // One division, at a note's start only. (v0.24: v0.23's velocity band "return" dropped, Krikor)
-static inline il_u32 il_vel_t(int vel, int split, int xfade) {
-    vel = il_clamp(vel, 0, 127); split = il_clamp(split, 0, 127); xfade = il_clamp(xfade, 0, 127);
-    const int lo = split - (xfade >> 1), hi = lo + xfade;
-    if (xfade == 0) return vel >= split ? 65536u : 0u;
+// v0.35 (Krikor): the fade's OFFSET from the split (-64..+64 velocities, VEL's shift + ochre), as KEYMAP's.
+static inline il_u32 il_vel_t(int vel, int split, int xfade, int offset) {
+    vel = il_clamp(vel, 0, 127); split = il_clamp(split, 0, 127); xfade = il_clamp(xfade, 0, 127); offset = il_clamp(offset, -64, 64);
+    const int lo = split + offset - (xfade >> 1), hi = lo + xfade;
+    if (xfade == 0) return vel >= split + offset ? 65536u : 0u;
     if (vel >= hi) return 65536u;
     if (vel <= lo) return 0u;
     return il_udiv((il_u32)(vel - lo) << 16, (il_u32)xfade);
@@ -787,18 +788,30 @@ static inline void il_keys_of(IlVoice* v, int note, int split, int xfade, int of
 
 // ---------------------------------------------------------------- the import
 // The Mirage's sampling path, in fixed point at the analog rate 117.6 kHz (Illusions' own), as Illusions' float classes
-// (src/input.cpp, analog.cpp, output.cpp), Krikor's choice (2026-12-17, "4"): the MIC path with the NE570 held at unity
-// gain (no compression), the clip at its own level:
+// (src/input.cpp, analog.cpp, output.cpp). v0.33 (Krikor, 2026-12-23): three paths, SAMPLING's grey knob (IL_PATH_):
+//   MIC    Krikor's choice of 2026-12-17 ("4"): the MIC path with the NE570 held at unity gain (no compression);
+//   COMP   the MIC path with the NE570 as the compressor (the Mirage OS's own take; v0.1's, from iop7_import.h);
+//   LINE   the Mirage's LINE input: the jack through R51 200k into R52 10k, the filter, C182, the summer, then through R93
+//          7.5k into the level shifter (no NE570, no C70).
+// Level (SAMPLING's red knob, v0.33e, Krikor 2026-12-23): -12..+12 dB (v0.33f: -12..+18) of input gain on every path, no compensation. LINE is the
+// reference: its 0 (+8 dB) is where a 0 dBFS clip starts to clip in the analog stages; MIC's 0 (-25.6 dB at the jack) gives the level LINE gives at 0
+// (the uncompressed drum's rms); COMP's 0 is -27.5 dB (v0.33g, Krikor: 6 dB hotter than its match at -33.5). The clipping is the circuit's own (the filter's stages,
+// the summer's swing, the NE570's cell and swing, the level shifter's CR6 / CR7 clamp, a soft clamp of p = 8 at 5.6 V); one fixed
+// gain before the S/H (IL_IMP_GAIN: a 0 dBFS uncompressed drum at LINE 0 peaks at -3 dB of the codes), then a soft clip in front of the A/D
+// (linear to -3 dB, tanh up to 126 codes, IL_SOFTCLIP) so nothing clips digitally past 0. (v0.33c/d: per-level compensations.)
+// The MIC path as v0.3-v0.32 (before the compensation):
 //   the OP-1's clip, 16 bits at 44.1 kHz -> x 8/3 polyphase resampling (163 taps) to 117.6 kHz
-//   -> jack: full scale at 2 V x 10^((-26 + drive) / 20) (drive 0..30 dB; v3: DRIVE 0 = v2's +12, where a clip comes out
-//      9.4 dB over its own level; v2 had -38, 2.6 dB under); C72 into R53 + R52 (2.4 Hz); the node is half the jack; the
-//      CR9 / CR10 clamp (5 V) is not reached even at +30 (3.2 V): left out
+//   -> jack: full scale at 2 V x 10^(L / 20) (v0.3-v0.32: 10^((-26 + drive) / 20), drive 0..30); C72 into R53 + R52 (2.4 Hz);
+//      the node is half the jack; the CR9 / CR10 clamp (5 V) is never reached on MIC (under 1 V): left out there; on LINE (v0.33f)
+//      it is reached past about +12 (IL_JACKCLAMP)
 //   -> voice 8's CEM3328 as the sampling filter (filter G with its stages over +-4, resonance 0): cutoff code 2 x [74] + $5B with
 //      [74] = 80 + 12 log2(34 / st) (the plugin's pairing of the input filter with the sample time)
 //   -> C182 into 15k (3.2 Hz) -> summer x -3.9k / 15k, its swing (+10.5 / -6.5 V, reached when driven)
 //   -> NE570 at unity gain: C80 into R3 (2.4 Hz), the cell's vCell tanh and the op amp's swing (one table)
 //   -> C70 into R61 (7.1 Hz) -> level shifter x -18k / 6.8k caught by CR6 / CR7 at 5.6 V (table)
+//   -> (v0.33e) x one fixed gain
 //   -> S/H at t = n x st us (the Mirage's sample time [73], 30..99), linear between two analog samples
+//   -> (v0.33d) the soft clip
 //   -> code = floor(84.83 vbuf + 128), 1..255 (a 0 would end a wavesample on the DOC: stored as 1).
 // Not modelled: the OS's threshold wait (the clip starts at once), the A/D's conversion delay.
 struct IlImp {
@@ -810,25 +823,45 @@ struct IlImp {
     int ac_lp, cin_lp, c70_lp;    // Q28, Q26, Q27
     int prev_vbuf;                // Q20
     int rel, step;                // the next S/H instant relative to the current analog sample, 8.24
+    int path, jackc, spare;       // v0.33: IL_PATH_; the jack's high-pass (MIC / LINE); (v0.33e: the compensation removed)
+    int irect, gain;              // v0.33 COMP: the rectifier's current, uA Q20; the gain IB / (2 I_rect), Q11
 };
+enum { IL_PATH_MIC = 0, IL_PATH_COMP = 1, IL_PATH_LINE = 2, IL_PATHS = 3, IL_KNOB_LEAST = 12, IL_KNOB_MOST = 18,   // v0.33f: the knob -12..+18
+       IL_KNOB_STEPS = IL_KNOB_LEAST + IL_KNOB_MOST + 1 };
+// (70 uA x 2^31) / d: the compressor's gain IB / (2 I_rect) in Q11 for I_rect = d (uA Q20); restoring division (iop7_import.h)
+static inline int il_gain11(unsigned d) {
+    unsigned r = 0, q = 0;
+    for (int bit = 37; bit >= 0; --bit) {                 // the numerator 70 << 31: bits 37..31 are 70's, the rest 0
+        r = (r << 1) | (bit >= 31 ? ((70u >> (bit - 31)) & 1u) : 0u);
+        if (r >= d) { r -= d; if (bit < 31) q |= 1u << bit; }
+    }
+    return (int)q;
+}
 static inline int il_tab20(const int* t, int p, int sh) {      // linear read of a 1025-point table, p in Q(sh)
     if (p < 0) p = 0;
     if (p > (1024 << sh) - 1) p = (1024 << sh) - 1;
     const int i = p >> sh, fr = (p & ((1 << sh) - 1)) >> (sh - 15), a = t[i];
     return a + (((t[i + 1] - a) * fr) >> 15);
 }
-// drive: 0..30 dB (the knob; the jack's level above includes v3's +12); st: 30..99
-static inline void il_imp_begin(IlImp* m, int drive, int st) {
+// path: IL_PATH_; level: the knob -12..+18 (0: LINE's analog clip, MIC / COMP at LINE 0's level); st: 30..99
+static inline void il_imp_begin(IlImp* m, int path, int level, int st) {
     for (int i = 0; i < (int)(sizeof(IlImp) / 4); ++i) ((int*)m)[i] = 0;
-    drive = il_clamp(drive, 0, 30); st = il_clamp(st, 30, 99);
-    m->km = IL_DRIVE_KM[drive]; m->ks = IL_DRIVE_KS[drive];
+    path = il_clamp(path, 0, IL_PATHS - 1); st = il_clamp(st, 30, 99);
+    const int li = path * IL_KNOB_STEPS + il_clamp(level, -IL_KNOB_LEAST, IL_KNOB_MOST) + IL_KNOB_LEAST;
+    m->km = IL_LEVEL_KM[li]; m->ks = IL_LEVEL_KS[li];
+    m->path = path; m->jackc = path == IL_PATH_LINE ? IL_I_JACKL : IL_I_JACK;
+    m->irect = IL_IMIN_Q20; m->gain = il_gain11((unsigned)IL_IMIN_Q20);
     m->gm = IL_I_GM[st - 30]; m->sh = 3 + IL_I_GE[st - 30];
     m->step = IL_I_STEP[st - 30];
 }
+#ifndef IL_IMP_DIV_HOOK
+#define IL_IMP_DIV_HOOK ((void)0)                              // v0.33h: the asm's proof counts the divisions
+#endif
 static inline int il_imp_analog(IlImp* m, int u, unsigned char* out) {   // u: Q15 of the OP-1's full scale
     const int x26 = il_shl(((u >> 1) * m->km) >> (m->ks - 1), 4);            // Q22 -> Q26 (|a| <= 7.7); u >> 1: the resampler's
                                                                          // overshoot past full scale times km would wrap
-    int d = x26 - m->jack_lp; m->jack_lp += ((d >> 11) * IL_I_JACK) >> 11;
+    int d = x26 - m->jack_lp; m->jack_lp += ((d >> 11) * m->jackc) >> 11;
+    if (m->path == IL_PATH_LINE) d = il_shl(il_tab20(IL_JACKCLAMP, (d >> 6) + (16 << 20), 15), 6);   // v0.33f: CR9 / CR10 at the node
     IlCem* c = &m->cem; const int uu = il_shl(il_tanh22(d >> 4), 4), sh = m->sh, gm = m->gm;
     c->s[0] += il_step(uu - c->t[0], gm, sh, 1 << (sh - 1));       c->t[0] = il_sat4(&c->s[0]);
     c->s[1] += il_step(c->t[0] - c->t[1], gm, sh, 1 << (sh - 1)); c->t[1] = il_sat4(&c->s[1]);
@@ -836,14 +869,31 @@ static inline int il_imp_analog(IlImp* m, int u, unsigned char* out) {   // u: Q
     c->s[3] += il_step(c->t[2] - c->t[3], gm, sh, 1 << (sh - 1)); c->t[3] = il_sat4(&c->s[3]);
     d = il_shl(c->s[3], 2) - m->ac_lp; m->ac_lp += ((d >> 11) * IL_I_AC) >> 11;            // Q28 (s3 within +-4)
     const int vs20 = il_tab20(IL_SUMMER, (((d >> 14) * 14343) >> 3) + (16 << 24), 19);  // summer 1.75084 x, its swing; Q20
-    d = il_shl(vs20, 6) - m->cin_lp; m->cin_lp += ((d >> 11) * IL_I_CIN) >> 11;           // C80 into R3, Q26
-    const int vout20 = il_tab20(IL_COMP_OUT, -(d >> 2) + (16 << 24), 19);              // unity gain: -cin, the cell, the swing
-    d = il_shl(vout20, 7) - m->c70_lp; m->c70_lp += ((d >> 11) * IL_I_C70) >> 11;          // Q27
-    const int vbuf20 = il_tab20(IL_SHIFT, (d >> 3) + (8 << 24), 18);
+    int vbuf20;
+    if (m->path == IL_PATH_LINE) vbuf20 = il_tab20(IL_SHIFT, ((((vs20 >> 6) * 3714) >> 2)) + (8 << 24), 18);   // LINE: R93 7.5k (x 6.8 / 7.5 into the 6.8k table)
+    else {
+        d = il_shl(vs20, 6) - m->cin_lp; m->cin_lp += ((d >> 11) * IL_I_CIN) >> 11;       // C80 into R3, Q26
+        int vout20;
+        if (m->path == IL_PATH_MIC) vout20 = il_tab20(IL_COMP_OUT, -(d >> 2) + (16 << 24), 19);   // unity gain: -cin, the cell, the swing
+        else {                                                                          // COMP (iop7_import.h, v0.1): the op amp holds
+            int cin15 = d >> 11;                                                        // the cell's current to the input's
+            cin15 = il_clamp(cin15, -131071, 131071);
+            vout20 = il_tab20(IL_COMP_OUT, -((cin15 * m->gain) >> 2) + (16 << 24), 19);  // Q15 x Q11 -> Q24; the cell, the swing
+            const int target = (vout20 < 0 ? -vout20 : vout20) * 100 + IL_IMIN_Q20;    // |vout| / 10k + R72's current, uA Q20
+            m->irect += ((target - m->irect) >> 12) * IL_I_RECT >> 10;                  // 33 ms
+            const int e = 18350080 - (m->irect >> 13) * m->gain;                        // the gain for the next sample: one Newton
+            if (e > 2000000 || e < -2000000) { IL_IMP_DIV_HOOK; m->gain = il_gain11((unsigned)m->irect); }  // step G (2 - I G / (70 x 2^31)); a jump
+            else m->gain += (((m->gain * (e >> 4)) >> 13) * 936) >> 16;                // divided anew
+        }
+        d = il_shl(vout20, 7) - m->c70_lp; m->c70_lp += ((d >> 11) * IL_I_C70) >> 11;      // Q27
+        vbuf20 = il_tab20(IL_SHIFT, (d >> 3) + (8 << 24), 18);
+    }
+    vbuf20 = ((vbuf20 >> 7) * IL_IMP_GAIN) >> 6;                                       // v0.33e: one fixed gain (Q13 x Q13 -> Q20)
     int n = 0;
     while (m->rel <= 0) {
         const int f = m->rel + (1 << 24);
-        const int v = m->prev_vbuf + ((((vbuf20 - m->prev_vbuf) >> 6) * (f >> 13)) >> 5);
+        int v = m->prev_vbuf + ((((vbuf20 - m->prev_vbuf) >> 6) * (f >> 13)) >> 5);
+        v = il_tab20(IL_SOFTCLIP, v + (16 << 20), 15);                               // v0.33d: the soft clip before the A/D
         out[n++] = (unsigned char)il_clamp((((v >> 8) * IL_CODE_SLOPE) >> 22) + 128, 1, 255);
         m->rel += m->step;
     }
@@ -853,7 +903,9 @@ static inline int il_imp_analog(IlImp* m, int u, unsigned char* out) {   // u: Q
 }
 // `count` clip samples (16 bits, `stride` apart) in, the codes out; answers how many (at most count x 0.76 + 2). The
 // resampler's output j is the analog sample j - 27: il_imp_finish follows the last chunk.
-static inline int il_imp_feed(IlImp* m, const short* src, int stride, int count, unsigned char* out) {
+// v0.33h: on the unit by hand in Blackfin assembly (il_imp_feed_m, illusions_imp_bfin.h, opt/imp33asm/gen_imp.py); this C
+// everywhere else and as its reference (opt/imp33asm/run_fuzz_imp.sh: the same codes and the same state, bit for bit).
+static inline int il_imp_feed_c(IlImp* m, const short* src, int stride, int count, unsigned char* out) {
     int n = 0;
     for (int i = 0; i < count; ++i, src += stride) {
         const int q = *src >> 1;
@@ -869,6 +921,33 @@ static inline int il_imp_feed(IlImp* m, const short* src, int stride, int count,
     }
     return n;
 }
+#if defined(__bfin__) && defined(IL_ASM)
+// what il_imp_feed_m reads: the call, the tables and the constants (the asm has none of its own)
+struct IlImpArgs {
+    IlImp* m; const short* src; int stride, count; unsigned char* out;
+    const short* poly; const short* tanh; const short* corr4;                       // tanh: IL_TANH + 512 (its centre)
+    const int *jackclamp, *summer, *shift, *comp_out, *softclip;
+    int ac, cin, c70, rect, imp_gain, slope, imin, delay;
+};
+extern "C" int il_imp_feed_m(const IlImpArgs* a);                                     // illusions_imp_bfin.h
+static_assert(__builtin_offsetof(IlImp, fed) == 256 && __builtin_offsetof(IlImp, j) == 260 && __builtin_offsetof(IlImp, km) == 264
+              && __builtin_offsetof(IlImp, ks) == 268 && __builtin_offsetof(IlImp, jack_lp) == 272 && __builtin_offsetof(IlImp, cem) == 276
+              && __builtin_offsetof(IlImp, gm) == 308 && __builtin_offsetof(IlImp, sh) == 312 && __builtin_offsetof(IlImp, ac_lp) == 316
+              && __builtin_offsetof(IlImp, cin_lp) == 320 && __builtin_offsetof(IlImp, c70_lp) == 324 && __builtin_offsetof(IlImp, prev_vbuf) == 328
+              && __builtin_offsetof(IlImp, rel) == 332 && __builtin_offsetof(IlImp, step) == 336 && __builtin_offsetof(IlImp, path) == 340
+              && __builtin_offsetof(IlImp, jackc) == 344 && __builtin_offsetof(IlImp, irect) == 352 && __builtin_offsetof(IlImp, gain) == 356,
+              "illusions_imp_bfin.h reads IlImp at these offsets");
+static_assert(__builtin_offsetof(IlImpArgs, poly) == 20 && __builtin_offsetof(IlImpArgs, softclip) == 48 && __builtin_offsetof(IlImpArgs, ac) == 52
+              && __builtin_offsetof(IlImpArgs, delay) == 80 && IL_PATH_MIC == 0 && IL_PATH_LINE == 2,
+              "illusions_imp_bfin.h reads IlImpArgs at these offsets");
+static inline int il_imp_feed(IlImp* m, const short* src, int stride, int count, unsigned char* out) {
+    const IlImpArgs a = { m, src, stride, count, out, &IL_POLY[0][0], IL_TANH + 512, IL_CORR4, IL_JACKCLAMP, IL_SUMMER, IL_SHIFT,
+                          IL_COMP_OUT, IL_SOFTCLIP, IL_I_AC, IL_I_CIN, IL_I_C70, IL_I_RECT, IL_IMP_GAIN, IL_CODE_SLOPE, IL_IMIN_Q20, IL_POLY_DELAY };
+    return il_imp_feed_m(&a);
+}
+#else
+static inline int il_imp_feed(IlImp* m, const short* src, int stride, int count, unsigned char* out) { return il_imp_feed_c(m, src, stride, count, out); }
+#endif
 static inline int il_imp_finish(IlImp* m, unsigned char* out) {
     const short zero = 0; int n = 0;
     for (int j = 0; j < 12; ++j) n += il_imp_feed(m, &zero, 0, 1, out + n);

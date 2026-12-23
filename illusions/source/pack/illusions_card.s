@@ -31,7 +31,7 @@ op1f_card_illusions_more:
 .global op1f_card_illusions
 .type op1f_card_illusions, STT_OBJECT
 op1f_card_illusions:
-    .long 0x44524143, 64, 10, 29
+    .long 0x44524143, 64, 10, 39
     .ascii "illusions"
     .fill 7, 1, 0
     .long illusions_frame
@@ -104,9 +104,9 @@ op1f_card_illusions_ask_0:
     .long 32767
     .long 0
     .fill 56, 1, 0
-    .long 5
+    .long 13
     .long op1f_card_illusions_ask_0_sounds
-    .long 56
+    .long 58
     .long op1f_card_illusions_ask_0_more
 .size op1f_card_illusions_ask_0, .-op1f_card_illusions_ask_0
 .global op1f_card_illusions_ask_0_more
@@ -214,8 +214,8 @@ op1f_card_illusions_ask_0_more:
     .long 0
     .ascii "drive"
     .fill 11, 1, 0
-    .long 0
-    .long 30
+    .long -12
+    .long 18
     .long 0
     .ascii "volume 1"
     .fill 8, 1, 0
@@ -392,6 +392,16 @@ op1f_card_illusions_ask_0_more:
     .long 0
     .long 127
     .long 0
+    .ascii "path"
+    .fill 12, 1, 0
+    .long 0
+    .long 2
+    .long 2
+    .ascii "vel offset"
+    .fill 6, 1, 0
+    .long -64
+    .long 64
+    .long 0
 .size op1f_card_illusions_ask_0_more, .-op1f_card_illusions_ask_0_more
 .global op1f_card_illusions_ask_0_sounds
 .type op1f_card_illusions_ask_0_sounds, STT_OBJECT
@@ -400,22 +410,54 @@ op1f_card_illusions_ask_0_sounds:
     .fill 19, 1, 0
     .long op1f_card_illusions_ask_0_sound_0
     .long 393
-    .ascii "sine"
-    .fill 20, 1, 0
+    .ascii "darkcrystal"
+    .fill 13, 1, 0
     .long op1f_card_illusions_ask_0_sound_1
-    .long 392
-    .ascii "fade pad"
-    .fill 16, 1, 0
+    .long 406
+    .ascii "darkwoods"
+    .fill 15, 1, 0
     .long op1f_card_illusions_ask_0_sound_2
-    .long 407
-    .ascii "ring pan"
-    .fill 16, 1, 0
+    .long 415
+    .ascii "fmizer"
+    .fill 18, 1, 0
     .long op1f_card_illusions_ask_0_sound_3
-    .long 405
-    .ascii "saw loop"
-    .fill 16, 1, 0
+    .long 394
+    .ascii "hardsub"
+    .fill 17, 1, 0
     .long op1f_card_illusions_ask_0_sound_4
+    .long 416
+    .ascii "kingdom"
+    .fill 17, 1, 0
+    .long op1f_card_illusions_ask_0_sound_5
     .long 400
+    .ascii "lifestrings"
+    .fill 13, 1, 0
+    .long op1f_card_illusions_ask_0_sound_6
+    .long 402
+    .ascii "loadsofun"
+    .fill 15, 1, 0
+    .long op1f_card_illusions_ask_0_sound_7
+    .long 404
+    .ascii "ringo"
+    .fill 19, 1, 0
+    .long op1f_card_illusions_ask_0_sound_8
+    .long 389
+    .ascii "siner"
+    .fill 19, 1, 0
+    .long op1f_card_illusions_ask_0_sound_9
+    .long 393
+    .ascii "sparks"
+    .fill 18, 1, 0
+    .long op1f_card_illusions_ask_0_sound_10
+    .long 397
+    .ascii "subzero"
+    .fill 17, 1, 0
+    .long op1f_card_illusions_ask_0_sound_11
+    .long 399
+    .ascii "xcross"
+    .fill 18, 1, 0
+    .long op1f_card_illusions_ask_0_sound_12
+    .long 398
 .size op1f_card_illusions_ask_0_sounds, .-op1f_card_illusions_ask_0_sounds
 .global op1f_card_illusions_ask_0_sound_0
 .type op1f_card_illusions_ask_0_sound_0, STT_OBJECT
@@ -429,41 +471,116 @@ op1f_card_illusions_ask_0_sound_0:
 .global op1f_card_illusions_ask_0_sound_1
 .type op1f_card_illusions_ask_0_sound_1, STT_OBJECT
 op1f_card_illusions_ask_0_sound_1:
-    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 9600, 32767, 12288, 4000, 4800, 18432,"
-    .ascii " 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0"
-    .ascii "], \042fx_type\042: \042delay\042, \042knobs\042: [32767, 0, 0, 0, 30867, 32704, 0, 0], \042lfo_activ"
-    .ascii "e\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: \042val"
-    .ascii "ue\042, \042name\042: \042sine\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 14720, 32767, 4544, 4000, 4800, 18432,"
+    .ascii " 32767], \042fx_active\042: true, \042fx_params\042: [8000, 8000, 11094, 12251, 0, 0, 0, 0],"
+    .ascii " \042fx_type\042: \042delay\042, \042knobs\042: [18751, 10449, 1615, 16022, 32767, 32001, 0, 0], \042"
+    .ascii "lfo_active\042: true, \042lfo_params\042: [8192, 6781, 1728, 4864, 0, 0, 0, 0], \042lfo_type"
+    .ascii "\042: \042value\042, \042name\042: \042darkcrystal\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsy"
+    .ascii "nth\042}\012"
 .size op1f_card_illusions_ask_0_sound_1, .-op1f_card_illusions_ask_0_sound_1
 .global op1f_card_illusions_ask_0_sound_2
 .type op1f_card_illusions_ask_0_sound_2, STT_OBJECT
 op1f_card_illusions_ask_0_sound_2:
-    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [6000, 9600, 32767, 9000, 4000, 4800, 18432"
-    .ascii ", 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, "
-    .ascii "0], \042fx_type\042: \042delay\042, \042knobs\042: [18203, 4095, 6619, 16383, 30867, 32705, 0, 0],"
-    .ascii " \042lfo_active\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_"
-    .ascii "type\042: \042value\042, \042name\042: \042fade pad\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042ds"
-    .ascii "ynth\042}\012"
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 14720, 32767, 4544, 4000, 4800, 18432,"
+    .ascii " 32767], \042fx_active\042: true, \042fx_params\042: [8000, 15000, 2000, 20000, 8000, 8000, "
+    .ascii "8000, 8000], \042fx_type\042: \042spring\042, \042knobs\042: [17098, 5856, 629, 16022, 32767, 3200"
+    .ascii "2, 0, 0], \042lfo_active\042: true, \042lfo_params\042: [8192, 6781, 1728, 4864, 0, 0, 0, 0]"
+    .ascii ", \042lfo_type\042: \042value\042, \042name\042: \042darkwoods\042, \042octave\042: 0, \042synth_version\042: 3, \042ty"
+    .ascii "pe\042: \042dsynth\042}\012"
 .size op1f_card_illusions_ask_0_sound_2, .-op1f_card_illusions_ask_0_sound_2
 .global op1f_card_illusions_ask_0_sound_3
 .type op1f_card_illusions_ask_0_sound_3, STT_OBJECT
 op1f_card_illusions_ask_0_sound_3:
-    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 9600, 20000, 12288, 4000, 4800, 18432,"
-    .ascii " 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0"
-    .ascii "], \042fx_type\042: \042delay\042, \042knobs\042: [24823, 8191, 992, 16383, 30867, 32706, 0, 0], \042"
-    .ascii "lfo_active\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_ty"
-    .ascii "pe\042: \042value\042, \042name\042: \042ring pan\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsyn"
-    .ascii "th\042}\012"
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 8192, 9000, 9000, 4000, 4800, 18432, 2"
+    .ascii "3909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0],"
+    .ascii " \042fx_type\042: \042delay\042, \042knobs\042: [26478, 0, 661, 0, 30867, 32003, 0, 0], \042lfo_activ"
+    .ascii "e\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: \042val"
+    .ascii "ue\042, \042name\042: \042fmizer\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
 .size op1f_card_illusions_ask_0_sound_3, .-op1f_card_illusions_ask_0_sound_3
 .global op1f_card_illusions_ask_0_sound_4
 .type op1f_card_illusions_ask_0_sound_4, STT_OBJECT
 op1f_card_illusions_ask_0_sound_4:
     .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 9600, 32767, 12288, 4000, 4800, 18432,"
-    .ascii " 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0"
-    .ascii "], \042fx_type\042: \042delay\042, \042knobs\042: [19858, 16383, 0, 0, 30867, 32707, 0, 0], \042lfo_a"
-    .ascii "ctive\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: "
-    .ascii "\042value\042, \042name\042: \042saw loop\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+    .ascii " 23909], \042fx_active\042: false, \042fx_params\042: [6912, 16383, 10956, 16383, 8000, 8000"
+    .ascii ", 8000, 8000], \042fx_type\042: \042punch\042, \042knobs\042: [19875, 5528, 649, 16055, 30868, 320"
+    .ascii "04, 0, 0], \042lfo_active\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0,"
+    .ascii " 0], \042lfo_type\042: \042value\042, \042name\042: \042hardsub\042, \042octave\042: 0, \042synth_version\042: 3, \042t"
+    .ascii "ype\042: \042dsynth\042}\012"
 .size op1f_card_illusions_ask_0_sound_4, .-op1f_card_illusions_ask_0_sound_4
+.global op1f_card_illusions_ask_0_sound_5
+.type op1f_card_illusions_ask_0_sound_5, STT_OBJECT
+op1f_card_illusions_ask_0_sound_5:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 9600, 32767, 6912, 4000, 4800, 18432, "
+    .ascii "23909], \042fx_active\042: true, \042fx_params\042: [1022, 8192, 16384, 19455, 0, 0, 0, 0], "
+    .ascii "\042fx_type\042: \042cwo\042, \042knobs\042: [27404, 5872, 0, 16347, 30868, 32005, 0, 0], \042lfo_act"
+    .ascii "ive\042: true, \042lfo_params\042: [8192, -6859, 2000, 2000, 18724, 0, 0, 0], \042lfo_type\042:"
+    .ascii " \042value\042, \042name\042: \042kingdom\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+.size op1f_card_illusions_ask_0_sound_5, .-op1f_card_illusions_ask_0_sound_5
+.global op1f_card_illusions_ask_0_sound_6
+.type op1f_card_illusions_ask_0_sound_6, STT_OBJECT
+op1f_card_illusions_ask_0_sound_6:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 14720, 32767, 12992, 4000, 4800, 18432"
+    .ascii ", 32767], \042fx_active\042: true, \042fx_params\042: [4712, 4092, 0, 17000, 0, 0, 0, 0], \042f"
+    .ascii "x_type\042: \042mother\042, \042knobs\042: [20399, 0, 0, 16366, 32766, 32006, 0, 0], \042lfo_activ"
+    .ascii "e\042: false, \042lfo_params\042: [2048, 6889, 1024, 1024, 18724, 0, 0, 0], \042lfo_type\042: \042"
+    .ascii "value\042, \042name\042: \042lifestrings\042, \042octave\042: 1, \042synth_version\042: 3, \042type\042: \042dsynth\042"
+    .ascii "}\012"
+.size op1f_card_illusions_ask_0_sound_6, .-op1f_card_illusions_ask_0_sound_6
+.global op1f_card_illusions_ask_0_sound_7
+.type op1f_card_illusions_ask_0_sound_7, STT_OBJECT
+op1f_card_illusions_ask_0_sound_7:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 9600, 32767, 12288, 4000, 4800, 18432,"
+    .ascii " 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0"
+    .ascii "], \042fx_type\042: \042delay\042, \042knobs\042: [24830, 1628, 0, 16383, 30868, 32007, 0, 0], \042lf"
+    .ascii "o_active\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type"
+    .ascii "\042: \042value\042, \042name\042: \042loadsofun\042, \042octave\042: 1, \042synth_version\042: 3, \042type\042: \042dsynt"
+    .ascii "h\042}\012"
+.size op1f_card_illusions_ask_0_sound_7, .-op1f_card_illusions_ask_0_sound_7
+.global op1f_card_illusions_ask_0_sound_8
+.type op1f_card_illusions_ask_0_sound_8, STT_OBJECT
+op1f_card_illusions_ask_0_sound_8:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 12288, 0, 8192, 4000, 4800, 18432, 239"
+    .ascii "09], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0], \042"
+    .ascii "fx_type\042: \042delay\042, \042knobs\042: [30450, 0, 0, 0, 30867, 32008, 0, 0], \042lfo_active\042: "
+    .ascii "false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: \042value\042,"
+    .ascii " \042name\042: \042ringo\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+.size op1f_card_illusions_ask_0_sound_8, .-op1f_card_illusions_ask_0_sound_8
+.global op1f_card_illusions_ask_0_sound_9
+.type op1f_card_illusions_ask_0_sound_9, STT_OBJECT
+op1f_card_illusions_ask_0_sound_9:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 9600, 32767, 12288, 4000, 4800, 18432,"
+    .ascii " 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0"
+    .ascii "], \042fx_type\042: \042delay\042, \042knobs\042: [32767, 0, 0, 0, 30867, 32009, 0, 0], \042lfo_activ"
+    .ascii "e\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: \042val"
+    .ascii "ue\042, \042name\042: \042siner\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+.size op1f_card_illusions_ask_0_sound_9, .-op1f_card_illusions_ask_0_sound_9
+.global op1f_card_illusions_ask_0_sound_10
+.type op1f_card_illusions_ask_0_sound_10, STT_OBJECT
+op1f_card_illusions_ask_0_sound_10:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 12288, 0, 8192, 4000, 4800, 18432, 239"
+    .ascii "09], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, 0], \042"
+    .ascii "fx_type\042: \042delay\042, \042knobs\042: [23168, 12287, 0, 8191, 30867, 32010, 0, 0], \042lfo_ac"
+    .ascii "tive\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: \042"
+    .ascii "value\042, \042name\042: \042sparks\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+.size op1f_card_illusions_ask_0_sound_10, .-op1f_card_illusions_ask_0_sound_10
+.global op1f_card_illusions_ask_0_sound_11
+.type op1f_card_illusions_ask_0_sound_11, STT_OBJECT
+op1f_card_illusions_ask_0_sound_11:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [64, 9600, 32767, 12288, 10240, 4800, 18432"
+    .ascii ", 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, "
+    .ascii "0], \042fx_type\042: \042delay\042, \042knobs\042: [24823, 0, 3971, 0, 30867, 32011, 0, 0], \042lfo_a"
+    .ascii "ctive\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: "
+    .ascii "\042value\042, \042name\042: \042subzero\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+.size op1f_card_illusions_ask_0_sound_11, .-op1f_card_illusions_ask_0_sound_11
+.global op1f_card_illusions_ask_0_sound_12
+.type op1f_card_illusions_ask_0_sound_12, STT_OBJECT
+op1f_card_illusions_ask_0_sound_12:
+    .ascii "{\042op1f_engine\042: \042illusions\042, \042adsr\042: [3000, 9600, 26000, 9000, 4000, 4800, 18432"
+    .ascii ", 23909], \042fx_active\042: false, \042fx_params\042: [10000, 12000, 8000, 16000, 0, 0, 0, "
+    .ascii "0], \042fx_type\042: \042delay\042, \042knobs\042: [26478, 8191, 0, 0, 32767, 32012, 0, 0], \042lfo_a"
+    .ascii "ctive\042: false, \042lfo_params\042: [9280, 32606, 1296, 9200, 0, 0, 0, 0], \042lfo_type\042: "
+    .ascii "\042value\042, \042name\042: \042xcross\042, \042octave\042: 0, \042synth_version\042: 3, \042type\042: \042dsynth\042}\012"
+.size op1f_card_illusions_ask_0_sound_12, .-op1f_card_illusions_ask_0_sound_12
 .balign 4
 .global op1f_card_illusions_ask_1
 .type op1f_card_illusions_ask_1, STT_OBJECT

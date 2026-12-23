@@ -132,17 +132,58 @@ def softlimit6(x, h, l):
     return lim * r / (1.0 + r ** 6) ** (1.0 / 6.0)
 arr("int", "IL_SUMMER", [round(softlimit6(-16.0 + i / 32.0, 10.5, -6.5) * (1 << 20)) for i in range(1025)], "summer's swing (TL084 +10.5 / -6.5 V, p = 6), -16..16 V step 1/32, Q20")
 arr("int", "IL_SHIFT", [round(softclamp(-18e3 / 6.8e3 * (-8.0 + i / 64.0), 5.6, -5.6) * (1 << 20)) for i in range(1025)], "level shifter, -8..8 V step 1/64, Q20")
-# The jack: a full-scale clip (0 dBFS) reaches it at 2 V x 10^((-26 + drive) / 20) (drive 0..30 dB; -26 = v2 -38 + 12): the filter's input
-# argument at full scale a = 0.5 x Vjack / 0.0518 (the node is half the jack; the CEM's linear range 51.8 mV), held as
-# a22 = (u x km) >> ks for u in Q15, km 32768..65535
+# v0.33 (Krikor, 2026-12-23): three SAMPLING paths (illusions_dsp.h): MIC (the NE570 at unity), MIC with the NE570 compressor,
+# LINE. v0.33c: one knob for all three, -12..+12, 0 = the path's onset of clipping for a full-scale clip (MIC -28 dB, COMP -46 dB at
+# the jack, LINE +8 dB; opt/import33/comp33.json "onset"). The jack: a full-scale clip (0 dBFS) reaches it at 2 V x 10^(L / 20) on
+# the MIC paths and at 2 V x 10^((-12 + D) / 20) on LINE. The filter's input argument at full scale: MIC a = 0.5 x Vjack / 0.0518
+# (the node is half the jack, R53 / R52); LINE a = Vjack / 22 / 0.0518 (the node loaded by R51 + R52, 210 / 220 of the jack,
+# through R51 200k into R52 10k). Held as a22 = (u x km) >> ks for u in Q15, km 32768..65535: entry 31 x path + knob + 12.
+# v0.33f (Krikor, 2026-12-23): the knob -12..+18. LINE +18 = +26 dB: 10 V at the jack, so the CR9 / CR10 clamp at the node (5 V
+# rails through 1N914s) is now reached: IL_JACKCLAMP below (MIC / COMP stay under 1 V at the jack: left out there).
+import json, os
+_h = os.path.dirname(os.path.abspath(__file__))                   # the project's pack/illusions/, or the upload's source/pack/
+_cj = [os.path.join(_h, *u, "opt", "import33", "comp33.json") for u in (("..", ".."), ("..",))]
+cj = json.load(open(next((c for c in _cj if os.path.exists(c)), _cj[0])))
+ON = cj["zero"]   # v0.33e: the knob's 0 a path (LINE +8 = its analog clip; MIC / COMP: LINE 0's level), zero33e.py
 kms, kss = [], []
-for drive in range(31):
-    a = 0.5 * 2.0 * 10 ** ((-26.0 + drive) / 20.0) / 0.0518
-    ks = 0
-    while a * 2 ** (ks + 22 - 15) < 32768: ks += 1
-    kms.append(round(a * 2 ** (ks + 22 - 15))); kss.append(ks)
-arr("int", "IL_DRIVE_KM", kms, "drive 0..30 dB -> the jack's scale, mantissa")
-arr("unsigned char", "IL_DRIVE_KS", kss, "and shift")
+for path in ("mic", "comp", "line"):
+    for d in range(-12, 19):
+        lv = ON[path] + d
+        a = 0.5 * 2.0 * 10 ** (lv / 20.0) / 0.0518 if path != "line" else 2.0 * 10 ** ((-12.0 + lv) / 20.0) / 22.0 / 0.0518
+        ks = 0
+        while a * 2 ** (ks + 22 - 15) < 32768: ks += 1
+        kms.append(round(a * 2 ** (ks + 22 - 15))); kss.append(ks)
+arr("int", "IL_LEVEL_KM", kms, "the knob -12..+18 a path (MIC, COMP, LINE) -> the jack's scale, mantissa")
+arr("unsigned char", "IL_LEVEL_KS", kss, "and shift")
+# v0.33f: the jack's node clamp on LINE (Illusions' JackInput, mux 1): the node seen through R53 10k with R51 + R52 210k to ground
+# (Thevenin: 210 / 220 of the jack behind 9.55k) and CR9 / CR10 (1N914: Is 2.52e-9, n 1.752) to +-5 V. Static (C72's 2.4 Hz left to
+# the high-pass in front). In the filter's input units a = vn / 21 / 0.0518 (R51 / R52 divider), -16..16 step 1/32, Q20.
+def jclamp(a):
+    vl = a * 0.0518 * 21.0; rth = 1.0 / (1.0 / 10e3 + 1.0 / 210e3); Is, nVt = 2.52e-9, 1.752 * 0.025852
+    def idd(v): return Is * (math.exp(min(v / nVt, 60.0)) - 1.0)
+    def sl(v): return Is / nVt * math.exp(min(v / nVt, 60.0))
+    vn = max(-5.7, min(5.7, vl))
+    for _ in range(60):
+        f = (vl - vn) / rth - idd(vn - 5.0) + idd(-5.0 - vn); df = -1.0 / rth - sl(vn - 5.0) - sl(-5.0 - vn)
+        st = f / df; vn -= st
+        if abs(st) < 1e-12: break
+    return vn / 21.0 / 0.0518
+arr("int", "IL_JACKCLAMP", [round(jclamp(-16.0 + i / 32.0) * (1 << 20)) for i in range(1025)], "LINE: the jack node's CR9 / CR10 clamp, a -16..16 step 1/32, Q20 (v0.33f)")
+out.append("#define IL_I_JACKL %d   // LINE: C72 with R53 10k + R51 200k + R52 10k" % c22(220e3 * 3.3e-6))
+out.append("#define IL_I_RECT %d   // the NE570 compressor's rectifier: its internal 10k x C88 3.3 uF (33 ms)" % c22(10e3 * 3.3e-6))
+out.append("#define IL_IMIN_Q20 %d   // R72 1M from +12 V into the rectifier: (12 - 1.8) / 1M A in uA, Q20" % round((12.0 - 1.8) / 1e6 * 1e6 * (1 << 20)))
+# v0.33e (Krikor, 2026-12-23): no compensation. One fixed gain for every path and level before the S/H (the A/D's calibration): a
+# 0 dBFS uncompressed drum at LINE 0 peaks at the soft clip's knee (opt/import33/zero33e.py -> comp33.json "gain"). Q13.
+assert cj.get("rule") == "zero" and 0 < cj["gain"] < 4.0
+out.append("#define IL_IMP_GAIN %d   // the fixed gain before the S/H, Q13 (v0.33e)" % round(cj["gain"] * 8192))
+# v0.33d/e: the soft clip in front of the A/D (Krikor: nothing clips digitally past 0): linear up to knee (v0.33e -3 dB) x the codes' full scale (FS =
+# 127 / 84.83 V), then tanh up to ceil (126 codes: floor(84.83 v + 128) stays within 2..254). -16..16 V step 1/32, Q20.
+KN, CE, FSV = cj["knee"], cj["ceil"], cj["FSV"]
+def soft(v):
+    r = abs(v) / FSV
+    if r <= KN: return v
+    return math.copysign(FSV * (KN + (CE - KN) * math.tanh((r - KN) / (CE - KN))), v)
+arr("int", "IL_SOFTCLIP", [round(soft(-16.0 + i / 32.0) * (1 << 20)) for i in range(1025)], "the soft clip before the S/H, -16..16 V step 1/32, Q20")
 out.append("#define IL_CODE_SLOPE %d" % round(256 * 1690 / 5100 * 1024))
 steps, igm, ige = [], [], []
 for st in range(30, 100):

@@ -1,4 +1,5 @@
-// glue_test.cpp: runs illusions.cpp's card functions on a computer with stand-ins for the base (computer only).
+// glue_test.cpp (v0.33: the new menus, rework 4: MAIN / SAMPLING / EDIT WS / EDIT MAP, red click the drop layer on every page;
+// v0.30: VEL L D M, DROP 6x9 checks at the end): runs illusions.cpp's card functions on a computer with stand-ins for the base (computer only).
 // Not a proof that the pack works on the unit (only the unit can say that); it checks the pack's own logic: the drop
 // of a clip into layer 1 and layer 2 (the grey click picks the layer), the import over frames, the layer's file and
 // its id kept as a more value, a reload from the file after a "restart", layer 2's "auto", the LOOP and EDIT views,
@@ -56,6 +57,13 @@ int op1f_sample_drop(const Op1fCard*, unsigned, unsigned p) {
     pending_ticket = ticket_next++; pending_slot = (int)p; frames_until = 3; return pending_ticket;
 }
 int op1f_write(const Op1fCard*, unsigned, const char* name, const void* d, unsigned n) { files[name].assign((const unsigned char*)d, (const unsigned char*)d + n); return (int)n; }
+static int probe_taken; static std::vector<std::string> probe_names;   // v0.37: names the test says are taken
+int op1f_read(const Op1fCard*, unsigned, const char* name, void* out, unsigned room) {   // v0.37
+    if (probe_taken > 0) { --probe_taken; probe_names.push_back(name); return OP1F_TOO_LARGE; }
+    auto it = files.find(name); if (it == files.end()) return OP1F_NO_FILE;
+    if (it->second.size() > room) return OP1F_TOO_LARGE;
+    memcpy(out, it->second.data(), it->second.size()); return (int)it->second.size();
+}
 int op1f_read_part(const Op1fCard*, unsigned, const char* name, unsigned off, void* out, unsigned n) {
     auto it = files.find(name); if (it == files.end()) return OP1F_NO_FILE;
     if ((int)n > read_budget) return OP1F_NOT_NOW;
@@ -82,21 +90,23 @@ static void frame(int shift = 0) {
     illusions_frame(&f);
 }
 static int key(unsigned k, unsigned what, int shift = 0) { Op1fInput e = {}; e.bytes = 40; e.what = what; e.key = k; e.mine = 1; e.shift = (unsigned)shift; e.thread = OP1F_KEY_THREAD; return illusions_input(&e); }
+static int click(unsigned k, int shift = 0) { const int r = key(k, shift ? OP1F_DOWN_SHIFT : OP1F_DOWN, shift); key(k, OP1F_UP, shift); return r; }   // v0.33
 static int turn(unsigned knob, int t, int shift = 0) { Op1fInput e = {}; e.bytes = 40; e.what = OP1F_TURN; e.key = knob; e.turn = t; e.mine = 1; e.shift = (unsigned)shift; e.thread = OP1F_KEY_THREAD; return illusions_input(&e); }
 static void ppm(const char* name) {
     FILE* f = fopen(name, "wb"); fprintf(f, "P6 480 224 255\n");
     for (int y = 0; y < 224; ++y) for (int x = 0; x < 480; ++x) { unsigned p = fb[y][x]; unsigned char c[3] = {(unsigned char)((p >> 11) << 3), (unsigned char)(((p >> 5) & 63) << 2), (unsigned char)((p & 31) << 3)}; fwrite(c, 1, 3, f); }
     fclose(f);
 }
+static double render_sig;              // v0.34: a signature of the last render_note's output (two renders told apart)
 static double render_note(unsigned slot, int frames_out, double* peak) {
-    static IlVoice v; static int out[256]; Op1fVoiceBlockMore b = {};
+    static IlVoice v; static int out[256]; Op1fVoiceBlockMore b = {}; render_sig = 0;
     b.block.bytes = 60; b.block.slot = slot; b.block.frames = 128; b.block.rate = 88200; b.block.out = out; b.block.values = params[slot];
     b.block.step = 21426141u / 2 * 2; b.block.state = &v; b.more = mores[slot]; b.more_count = MORES;   // v0.15: OUTPUT, v0.17: AUTO PAN, v0.18: the modulation
     double e = 0; *peak = 0;
     for (int n = 0; n < frames_out; ++n) {
         b.block.events = n == 0 ? (OP1F_VOICE_FRESH) : (n == 2 ? OP1F_VOICE_BEGINS : 0);
         illusions_render(&b.block);
-        for (int i = 0; i < 256; ++i) { const double s = out[i] / 2147483648.0; e += s * s; if (fabs(s) > *peak) *peak = fabs(s); if (n < 2 && out[i]) return -1; }
+        for (int i = 0; i < 256; ++i) { const double s = out[i] / 2147483648.0; e += s * s; render_sig += s * (n * 256 + i + 1); if (fabs(s) > *peak) *peak = fabs(s); if (n < 2 && out[i]) return -1; }
     }
     return sqrt(e / (frames_out * 256.0));
 }
@@ -105,8 +115,8 @@ static int fails = 0;
 
 int main() {
     // the sounds: slot 0 rides illusions with the recipe's starts; slot 3 holds a stereo clip of the unit's
-    const int starts[8] = {80, 0, 7, 50, 129 - 34 /* v0.15: SAMPLE RATE 95 = 34 us */, 0, 0, 0}, mstarts[28] = {0, 0, 0, 4095, 255, 0, 0, 4095, 255, 0, 0, 0, 0, 4095, 255, 0, 0, 4095, 255, 0, 0, 49, 0, 0, 49, 0, 0, 0};
-    for (int s = 0; s < 8; ++s) { for (int i = 0; i < 8; ++i) params[s][i] = starts[i]; for (int i = 0; i < 28; ++i) mores[s][i] = mstarts[i]; }
+    const int starts[8] = {80, 0, 7, 50, 129 - 34 /* v0.15: SAMPLE RATE 95 = 34 us */, 0, 0, 0}, mstarts[28] = {0, 0, 0, 4095, 255, 0, 0, 4095, 255, 0, 0, 0, 0, 4095, 255, 0, 0, 4095, 255, 0, 0, 49, 0, 0, 49, 0, 0, 0};   // v0.33g: DRIVE 0 (on LINE)
+    for (int s = 0; s < 8; ++s) { for (int i = 0; i < 8; ++i) params[s][i] = starts[i]; for (int i = 0; i < 28; ++i) mores[s][i] = mstarts[i]; mores[s][M_PATH] = IL_MORE_START[M_PATH]; }
     riding = 1u;
     illusions_shown(0, OP1F_SHOWN_UP);
     for (int i = 0; i < 44100; ++i) { lifted.push_back((short)(20000 * sin(i * 0.0627) * exp(-i / 20000.0))); }
@@ -124,27 +134,48 @@ int main() {
     char name[12]; file_name(name, (u32)mores[0][M_ID1]);
     CHECK(files.count(name) && files[name].size() == 16 + lay_frames[0], "its file %s holds the header and the codes", name);
     CHECK(quiet[0] == 0, "the sound plays again");
+    {   // v0.37 (Krikor's report): a drop never writes over a file the folder has; a sound loaded during the import is left alone
+        const int id_a = mores[0][M_ID1]; const std::vector<unsigned char> keep_a = files[name];
+        probe_taken = 3; probe_names.clear();             // the first three names looked at are taken (as the old sounds' files)
+        key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP);
+        int n2 = 0; while ((job.kind != JOB_NONE || drop_ticket) && n2 < 2000) { frame(); ++n2; }
+        char nn[12]; file_name(nn, (u32)mores[0][M_ID1]); bool none_written = true;
+        for (const std::string& t : probe_names) if (files.count(t) || t == nn) none_written = false;
+        CHECK(probe_names.size() == 3 && none_written && mores[0][M_ID1] != id_a && files.count(nn) && files[name] == keep_a,
+              "v0.37: the first 3 names looked at are taken (%s ...): none written, the drop takes another (%s); the older file %s untouched", probe_names.empty() ? "" : probe_names[0].c_str(), nn, name);
+        // a sound loaded onto the slot during the import (its ids change): the drop kept as a new file, the sound not changed
+        std::vector<unsigned char> f2(16 + 500, 128); for (int i = 0; i < 16; ++i) f2[i] = 0; f2[0] = 'I'; f2[1] = 'L'; f2[2] = 'M'; f2[3] = '1'; f2[4] = 0xf4; f2[5] = 1; f2[9] = 34;
+        files["1234.ilm"] = f2;
+        const size_t nfiles = files.size();
+        key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP);
+        int n3 = 0; bool swapped = false;
+        while ((job.kind != JOB_NONE || drop_ticket) && n3 < 2000) { frame(); ++n3; if (!swapped && job.kind == JOB_FEED) { mores[0][M_ID1] = 0x1234; mores[0][M_ID2] = 0; swapped = true; } }
+        for (int i = 0; i < 200 && lay_frames[0] != 500; ++i) frame();
+        CHECK(swapped && mores[0][M_ID1] == 0x1234 && mores[0][M_ID2] == 0 && files.size() == nfiles + 1 && lay_frames[0] == 500,
+              "v0.37: another sound loaded during the import: its ids untouched, the drop kept as a new file, the region holds the loaded sound's layer (%u frames)", (unsigned)lay_frames[0]);
+        mores[0][M_ID1] = id_a; mores[0][M_ID2] = 0; for (int i = 0; i < 30; ++i) frame();   // back to the first drop's layer, as below expects
+        CHECK(lay_frames[0] == 29412 || lay_frames[0] == 29413, "v0.37: the first drop's layer back (%u frames)", (unsigned)lay_frames[0]);
+    }
     frame(); ppm("page_layer1.ppm");
     double r = render_note(0, 100, &pk); CHECK(r > 0.01, "a note sounds: rms %.3f, peak %.3f (layer 2 at auto doubles layer 1)", r, pk);
-    // a grey click: the next Drop goes into layer 2, at another rate (shift on Drop no longer matters)
-    CHECK(key(CLICK_GREY, OP1F_DOWN) == 1 && drop_target == 1, "a grey click makes layer 2 the drop layer"); key(CLICK_GREY, OP1F_UP);
+    // a red click (v0.33; was grey): the next Drop goes into layer 2, at another rate (shift on Drop no longer matters)
+    CHECK(key(CLICK_RED, OP1F_DOWN) == 1 && drop_target == 1 && loop_view == VIEW_NONE, "v0.33: a red click makes layer 2 the drop layer, MAIN stays"); key(CLICK_RED, OP1F_UP);
     frame(); ppm("page_target2.ppm");
     params[0][P_RATE] = 129 - 60;                       // v0.15: the value turned the other way: 69 = 60 us
     key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP);
     n = 0; while ((job.kind != JOB_NONE || drop_ticket) && n < 2000) { frame(); ++n; }
     CHECK(lay_frames[1] > 0 && lay_st[1] == 60 && mores[0][M_ID2] != 0, "layer 2 imported at 60 us: %u frames", (unsigned)lay_frames[1]);
     CHECK(lay_st[0] == 34, "layer 1 keeps its own rate");
-    CHECK(key(CLICK_GREY, OP1F_DOWN) == 1 && drop_target == 0, "another grey click: layer 1 again"); key(CLICK_GREY, OP1F_UP);
-    CHECK(out_edit == 1, "v0.17: the main view's red knob starts on OUTPUT");
+    CHECK(key(CLICK_RED, OP1F_DOWN) == 1 && drop_target == 0, "v0.33: another red click: layer 1 again"); key(CLICK_RED, OP1F_UP);
+    CHECK(turn(3, 1024) == 0 && key(CLICK_GREY, OP1F_DOWN) == 0, "v0.33: on MAIN the red knob is the unit's (LAYER MIX), a grey click too");
     // the restart: everything of the pack's memory forgotten, the sound's values kept: both layers back from their files
     for (int i = 0; i < 16; ++i) { lay_frames[i] = 0; have[i].valid = 0; }
     memset(memory_block.data(), 0, memory_block.size());
     n = 0; do { frame(); ++n; } while ((job.kind != JOB_NONE || lay_frames[0] == 0 || lay_frames[1] == 0) && n < 200);
     CHECK(lay_frames[0] > 0 && lay_frames[1] > 0 && lay_st[0] == 34 && lay_st[1] == 60, "after a restart both layers read back from their files in %d frames", n);
-    // LOOP view: coarse (pages) and fine (frames, shift), zoom
-    CHECK(key(CLICK_RED, OP1F_DOWN_SHIFT, 1) == 1 && loop_view == VIEW_EDIT, "v0.17: shift + red click opens EDIT"); key(CLICK_RED, OP1F_UP, 1);
-    CHECK(key(CLICK_RED, OP1F_DOWN_SHIFT, 1) == 1 && loop_view == VIEW_LOOP, "v0.17: a second shift + red click goes to LOOP"); key(CLICK_RED, OP1F_UP, 1);
-    turn(0, 3 * 1024); turn(1, -1024); frame();
+    // v0.33 EDIT (shift + ochre click, the drop layer): its loop points, coarse (pages) and fine (frames, shift), zoom
+    CHECK(click(CLICK_OCHRE, 1) == 1 && loop_view == VIEW_EDIT, "v0.33: shift + ochre click opens EDIT WS on its first page, EDIT");
+    turn(2, 3 * 1024); turn(3, -1024); frame();
     {   // v0.25: a page step lands on the nearest peak / trough within half a page
         const u8* d = region(0, 0) + HEAD; const u32 n = lay_frames[0];
         const u32 s1 = snap_turn(d, 1, n, 48u * 256u), e1 = snap_turn(d, 1, n, n - 1u - 256u);
@@ -153,7 +184,7 @@ int main() {
             u32 i = k, j = k; while (i > 0 && d[i - 1] == d[k]) --i; while (j + 1 < n && d[j + 1] == d[k]) ++j;
             return i > 0 && j + 1 < n && ((d[i - 1] < d[k] && d[j + 1] < d[k]) || (d[i - 1] > d[k] && d[j + 1] > d[k])); };
         CHECK(ls1 == s1 && le1 == e1 && (ls1 > 48u * 256u ? ls1 - 48u * 256u : 48u * 256u - ls1) <= 128u && turns_at(ls1) && (turns_at(le1) || le1 == n - 1u - 256u),
-              "LOOP turns: loop start 1 near page 48 (3 detents at once: x16), snapped to %u (a %s); loop end 1 one page under the last frame: %u (%d from the page; 0: no turn of the wave within half a page there)",
+              "EDIT turns: grey loop start 1 near page 48 (3 detents at once: x16), snapped to %u (a %s); loop end 1 one page under the last frame: %u (%d from the page; 0: no turn of the wave within half a page there)",
               ls1, d[ls1] > d[ls1 - 1] ? "peak" : "trough", le1, (int)le1 - (int)(n - 1u - 256u));
         // the snap itself: a sine of 112 frames; a run of equal codes; nothing to snap to
         static u8 w[4000]; for (u32 i = 0; i < 4000u; ++i) w[i] = (u8)(128 + (int)(100.0 * sin(2 * M_PI * i / 112.0) + (i < 0 ? 0 : 0.5)) - (sin(2 * M_PI * i / 112.0) < 0 ? 1 : 0));
@@ -168,20 +199,21 @@ int main() {
         const u32 qs = snap_turn(st, 2, 600, 300);
         CHECK(qs != 300u && ((st[2 * qs] > st[2 * qs - 2] && st[2 * qs] >= st[2 * qs + 2]) || (st[2 * qs] < st[2 * qs - 2] && st[2 * qs] <= st[2 * qs + 2])), "v0.25 snap: a stereo layer read on its left frames (%u)", qs);
     }
-    { Op1fInput e = {}; e.bytes = 40; e.what = OP1F_TURN; e.key = 0; e.turn = 1024; e.mine = 1; e.shift = 1; e.thread = OP1F_KEY_THREAD; illusions_input(&e); }
     const u32 before_fine = pos_of(mores[0], 0, F_LSTART);
+    turn(2, 1024, 1);
     frame(1); ppm("page_loop_zoom.ppm");
-    CHECK(pos_of(mores[0], 0, F_LSTART) == before_fine + 1u && zoom_knob == 0, "shift + blue: loop start 1 one frame on (no snap, zoomed): %u", pos_of(mores[0], 0, F_LSTART));
-    key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP); frame();
-    CHECK(mores[0][mi(0, F_LOOP)] == 1, "a blue click turns layer 1's loop on");
+    CHECK(pos_of(mores[0], 0, F_LSTART) == before_fine + 1u && zoom_knob == 2, "shift + grey: loop start 1 one frame on (no snap, zoomed): %u", pos_of(mores[0], 0, F_LSTART));
+    click(CLICK_BLUE); frame();
+    CHECK(mores[0][mi(0, F_LOOP)] == 1 && mores[0][mi(1, F_LOOP)] == 0, "v0.33: a blue click in EDIT turns the drop layer's loop on (layer 1's; layer 2's untouched)");
     mores[0][mi(0, F_LSTART)] = 10; mores[0][mi(0, F_LSTART) + 1] = 0; mores[0][mi(0, F_LEND)] = 40; mores[0][mi(0, F_LEND) + 1] = 255; frame(); ppm("page_loop.ppm");
     r = render_note(0, 2000, &pk); CHECK(r > 0.005, "a held note keeps sounding on the loop past the sample's end: rms %.4f", r);
-    key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1);
-    CHECK(!loop_view && turn(0, 1024) == 0, "v0.17: shift + red click in LOOP goes back to the main view; the knobs are the unit's again");
-    // EDIT view (v0.11: the first red click); start 1 moved on, the note starts there; end 2 brought in
-    CHECK(key(CLICK_RED, OP1F_DOWN) == 1 && loop_view == VIEW_NONE, "v0.17: a red click on the main view opens nothing (it switches OUTPUT / LAYER MIX)"); key(CLICK_RED, OP1F_UP);
-    CHECK(key(CLICK_RED, OP1F_DOWN_SHIFT, 1) == 1 && loop_view == VIEW_EDIT, "shift + red click opens EDIT"); key(CLICK_RED, OP1F_UP, 1);
-    turn(0, 2 * 1024); turn(3, -1024); frame();
+    click(CLICK_OCHRE, 1);
+    CHECK(!loop_view && turn(0, 1024) == 0, "v0.33: shift + ochre click in EDIT goes back to MAIN; the knobs are the unit's again");
+    // EDIT: start 1 moved on, the note starts there; end 2 brought in (a red click makes layer 2 the drop layer: EDIT shows it)
+    CHECK(click(CLICK_OCHRE, 1) == 1 && loop_view == VIEW_EDIT, "shift + ochre click opens EDIT again");
+    turn(0, 2 * 1024); frame();
+    CHECK(click(CLICK_RED) == 1 && drop_target == 1 && loop_view == VIEW_EDIT, "v0.33: a red click in EDIT: layer 2 the drop layer, EDIT stays");
+    turn(1, -1024); frame(); click(CLICK_RED); frame();
     CHECK(mores[0][mi(0, F_START)] == 8 && mores[0][mi(1, F_END)] * 256 + mores[0][mi(1, F_END) + 1] == (int)lay_frames[1] - 1 - 256,
           "EDIT turns: start 1 = page %d (2 detents: x4), end 2 one page under layer 2's last frame", mores[0][mi(0, F_START)]);
     { IlLayer L; spans_of(mores[0], 28, 0, lay_frames[0], &L); CHECK(L.play_start == 8 * 256 && L.loop_start == 10 * 256 && L.loop_end == 41 * 256, "layer 1 plays from frame %u, loops %u..%u", L.play_start, L.loop_start, L.loop_end); }
@@ -189,43 +221,91 @@ int main() {
     { static IlVoice v; static int out[256]; Op1fVoiceBlockMore b = {}; b.block.bytes = 60; b.block.slot = 0; b.block.frames = 128; b.block.out = out; b.block.values = params[0];
       b.block.step = 21426141u; b.block.state = &v; b.more = mores[0]; b.more_count = 30; b.block.events = OP1F_VOICE_FRESH | OP1F_VOICE_BEGINS; illusions_render(&b.block);
       CHECK(v.idx[0] >= 8u * 256u && v.idx[0] < 8u * 256u + 256u, "a note starts at start 1 (oscillator 1 at frame %u after a block)", v.idx[0]); }
-    { Op1fInput e = {}; e.bytes = 40; e.what = OP1F_TURN; e.key = 1; e.turn = -1024; e.mine = 1; e.shift = 1; e.thread = OP1F_KEY_THREAD; illusions_input(&e); }
+    turn(1, -1024, 1);
     frame(1); ppm("page_edit_zoom.ppm"); frame(0); ppm("page_edit.ppm");
-    key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1);
-    CHECK(loop_view == VIEW_LOOP, "v0.17: shift + red click in EDIT goes to LOOP");
-    CHECK(key(CLICK_RED, OP1F_DOWN) == 1 && loop_view == VIEW_LOOP && fade_edit, "v0.17: a red click in LOOP: the fades"); key(CLICK_RED, OP1F_UP);
-    key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP);
-    CHECK(!fade_edit, "v0.17: a red click again: the loop starts");
-    key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1);
-    CHECK(!loop_view, "v0.17: shift + red click in LOOP: the main view");
+    CHECK(click(CLICK_OCHRE) == 1 && loop_view == VIEW_SOUND, "v0.33: an ochre click in EDIT: SOUND");
+    CHECK(click(CLICK_GREY) == 0 && click(CLICK_BLUE, 1) == 0 && loop_view == VIEW_SOUND, "v0.33: SOUND: a grey click and shift + blue click are not the page's");
+    CHECK(click(CLICK_OCHRE) == 1 && loop_view == VIEW_EDIT, "v0.33: an ochre click in SOUND: back to EDIT");
+    CHECK(click(CLICK_GREY) == 0 && loop_view == VIEW_EDIT, "v0.33b: a grey click in EDIT is not the page's (FADE moved to SOUND)");
+    click(CLICK_OCHRE); click(CLICK_OCHRE, 1); click(CLICK_OCHRE, 1);
+    CHECK(loop_view == VIEW_EDIT, "v0.33: from SOUND, shift + ochre click: MAIN; again: EDIT WS opens on EDIT");
+    click(CLICK_OCHRE, 1);
+    CHECK(!loop_view, "v0.33: shift + ochre click in EDIT: MAIN");
     frame(1); ppm("page_shift.ppm");
-    // DRIVE: +8 dB makes the next import 8 dB hotter (the clip at its own level, no normalising). A quiet clip (-30 dBFS),
-    // which stays below the Mirage input's clipping at DRIVE 0 (v0.3: v0.2's +12) and at +8.
+    // v0.33e: no compensation: a quiet clip (-30 dBFS), clean at DRIVE 0 and +8 (LINE), comes in 8 dB hotter.
     { const unsigned char* d = (const unsigned char*)op1f_memory(0, 1) + 16;
       params[0][P_RATE] = 129 - 34; lifted.clear(); for (int i = 0; i < 44100; ++i) lifted.push_back((short)(1036 * sin(i * 0.0627) * exp(-i / 20000.0)));
       key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP); { int k = 0; while ((job.kind != JOB_NONE || drop_ticket) && k < 2000) { frame(); ++k; } }
       double e0 = 0; for (unsigned i = 0; i < 4000; ++i) e0 += (d[i] - 128.0) * (d[i] - 128.0);
       CHECK(key(CLICK_OCHRE, OP1F_DOWN) == 0 && loop_view == VIEW_NONE, "an ochre click is the unit's again");
-      CHECK(key(CLICK_BLUE, OP1F_DOWN) == 0 && loop_view == VIEW_NONE, "a plain blue click does not open DRIVE");
-      CHECK(key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1) == 1 && loop_view == VIEW_INPUT, "shift + blue click opens DRIVE"); key(CLICK_BLUE, OP1F_UP);
-      CHECK(turn(0, 8 * 1024) == 1, "INPUT takes blue (DRIVE) (v0.17: grey AUTO PAN, v0.18: red the modulation, tested below)"); frame();
-      CHECK(turn(1, 1024) == 1, "INPUT takes ochre (the stereo cut's channel)"); frame();
+      CHECK(key(CLICK_BLUE, OP1F_DOWN) == 0 && loop_view == VIEW_NONE, "a plain blue click does not open SAMPLING");
+      CHECK(click(CLICK_BLUE, 1) == 1 && loop_view == VIEW_SAMPLING, "v0.33: shift + blue click opens SAMPLING");
+      CHECK(turn(3, 8 * 1024) == 1, "SAMPLING takes red (DRIVE)"); frame();
+      CHECK(turn(1, 1024) == 1, "SAMPLING takes ochre (the stereo cut's channel)"); frame();
       CHECK(mores[0][M_FOLD] == FOLD_L, "stereo cut: l"); frame(); ppm("page_drive.ppm"); turn(1, -1024); frame();
       CHECK(mores[0][M_FOLD] == FOLD_MIX, "stereo cut: l + r again");
-      CHECK(mores[0][M_DRIVE] == 8, "drive +%d dB", mores[0][M_DRIVE]);
-      CHECK(key(CLICK_BLUE, OP1F_DOWN) == 1 && loop_view == VIEW_NONE, "a blue click closes DRIVE"); key(CLICK_BLUE, OP1F_UP);
+      CHECK(mores[0][M_DRIVE] == 8 && mores[0][M_PATH] == IL_PATH_LINE, "v0.33g: a sound starts on LINE at DRIVE 0; 0 + 8 = %+d", mores[0][M_DRIVE]);
+      {   // v0.33: SAMPLE RATE on SAMPLING's blue knob, the unit's own value set by the pack (op1f_param_set); the grey knob free
+          const int r0 = params[0][P_RATE]; turn(0, 1024); frame(); const int r1 = params[0][P_RATE]; turn(0, -1024); turn(0, 1024, 1); turn(0, -1024, 1); frame();
+          turn(0, 200 * 1024); frame(); const int hi = params[0][P_RATE]; turn(0, -200 * 1024); frame(); const int lo = params[0][P_RATE];
+          params[0][P_RATE] = r0;
+          CHECK(r1 == r0 + 1 && hi == 99 && lo == 30, "v0.33 SAMPLING: SAMPLE RATE +1 a detent (%d -> %d), held at 99 / 30 (%d %d)", r0, r1, hi, lo); }
+      {   // v0.33c: the grey knob, the path (v0.33g from line down: line, comp, mic, held); the red knob one DRIVE for all, white under 0, red from 0
+          int pth[4]; for (int i = 0; i < 4; ++i) { pth[i] = mores[0][M_PATH]; turn(2, -1024); frame(); }
+          const int kept = mores[0][M_DRIVE]; turn(3, 30 * 1024); frame(); const int hi = mores[0][M_DRIVE], chi = val_c[3]; ppm("page_sampling_line.ppm");
+          turn(3, -60 * 1024); frame(); const int lo = mores[0][M_DRIVE], clo = val_c[3]; turn(3, 12 * 1024); frame(); const int c0 = val_c[3];
+          CHECK(pth[0] == 2 && pth[1] == 1 && pth[2] == 0 && pth[3] == 0 && kept == 8 && hi == 18 && lo == -12 && chi == (int)KNOB_COLOUR[3] && clo == (int)WHITE && c0 == (int)KNOB_COLOUR[3],
+                "v0.33c SAMPLING: grey line, comp, mic, held (%d %d %d %d); the path keeps DRIVE; held at +18 (v0.33f) / -12; red from 0, white under 0", pth[0], pth[1], pth[2], pth[3]);
+          mores[0][M_DRIVE] = 8; mores[0][M_PATH] = IL_PATH_LINE; frame(); }
+      CHECK(click(CLICK_BLUE) == 0 && click(CLICK_OCHRE) == 0 && click(CLICK_GREY, 1) == 0 && loop_view == VIEW_SAMPLING, "v0.33 SAMPLING: blue, ochre, shift + grey clicks are not the page's");
+      CHECK(click(CLICK_RED) == 1 && drop_target == 1 && loop_view == VIEW_SAMPLING, "v0.33 SAMPLING: a red click picks the drop layer"); click(CLICK_RED);
+      CHECK(click(CLICK_BLUE, 1) == 1 && loop_view == VIEW_NONE, "v0.33: shift + blue click closes SAMPLING");
       lifted.clear(); for (int i = 0; i < 44100; ++i) lifted.push_back((short)(1036 * sin(i * 0.0627) * exp(-i / 20000.0)));
       key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP); int k = 0; while ((job.kind != JOB_NONE || drop_ticket) && k < 2000) { frame(); ++k; }
       double e1 = 0; for (unsigned i = 0; i < 4000; ++i) e1 += (d[i] - 128.0) * (d[i] - 128.0);
-      CHECK(fabs(10 * log10(e1 / e0) - 8.0) < 0.6, "the same clip imported at +8 dB comes in %.2f dB hotter", 10 * log10(e1 / e0)); }
+      {   const double want = 8.0;                                                                  // v0.33e: 8 dB in, 8 dB out
+          CHECK(fabs(10 * log10(e1 / e0) - want) < 0.6, "v0.33: a quiet clip (clean at both) at LINE DRIVE +8 against 0: %+.2f dB (%+.2f dB expected)", 10 * log10(e1 / e0), want); }
+      {   // v0.33b: a full-scale clip, every path at its hottest and coolest: never at the codes' rails
+          int rails = 0, ok = 1; const int P_[6] = {0, 0, 1, 1, 2, 2}, L_[6] = {-12, 18, -12, 18, -12, 18};   // v0.33f: up to +18
+          for (int c = 0; c < 6; ++c) {
+              lifted.clear(); for (int i = 0; i < 22050; ++i) lifted.push_back((short)(i < 2000 ? 0 : (i & 64 ? 32767 : -32767) * (i % 7000 < 3500 ? 1 : 0)));   // bursts of a full-scale square
+              mores[0][M_PATH] = P_[c]; mores[0][M_DRIVE] = L_[c];
+              key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP); int k = 0; while ((job.kind != JOB_NONE || drop_ticket) && k < 2000) { frame(); ++k; }
+              int r = 0, pk = 0; for (unsigned i = 0; i < lay_frames[0]; ++i) { r += d[i] <= 1 || d[i] >= 255; const int a = d[i] > 128 ? d[i] - 128 : 128 - d[i]; if (a > pk) pk = a; }
+              rails += r; if (pk < 15) ok = 0; }   // v0.33e: -12 is 12 dB under 0 (no compensation)
+          mores[0][M_PATH] = IL_PATH_LINE; mores[0][M_DRIVE] = 8;
+          CHECK(rails == 0 && ok, "v0.33c: full-scale square bursts through mic / comp / line at DRIVE -12 and +18: no code at the rails (%d), each loud", rails); }
+      {   // v0.33e (Krikor): LINE the reference; MIC at its 0 within 1.5 dB of LINE's 0, COMP (v0.33g: +6 dB in, ~+3.5 out) within 1.5 of +3.5; 12 dB of gain from -12 to 0 on the
+          // clean side (LINE / MIC within 1 dB); a drum-like clip
+          // (decaying hits of noise, one-pole low-passed as a drum's spectrum falls, + a low tone; peak 0 dBFS: white noise loses
+          // ~1 dB in the sampling filter); and nothing at the rails at -12 / 0 / +12
+          lifted.clear(); unsigned z = 12345u; double ein = 0, lp = 0; int peak = 0; std::vector<double> raw;
+          for (int i = 0; i < 44100; ++i) { z = z * 1664525u + 1013904223u; const double e = exp(-(i % 11025) / 1500.0);
+              lp += 0.3 * (((int)(z >> 16) - 32768) / 32768.0 - lp);
+              raw.push_back(lp * e + 0.3 * sin(i * 0.012) * exp(-(i % 11025) / 3000.0)); }
+          double mx = 0; for (double v : raw) mx = fmax(mx, fabs(v));
+          for (double v : raw) { const short q = (short)lrint(v / mx * 32767); lifted.push_back(q); ein += (double)q * q; if (abs(q) > peak) peak = abs(q); }
+          const double rin = 10 * log10(ein / lifted.size() / (32767.0 * 32767.0));
+          double got[3][3]; int rails = 0;
+          for (int p = 0; p < 3; ++p) for (int l = 0; l < 3; ++l) {
+              mores[0][M_PATH] = p; mores[0][M_DRIVE] = 12 * l - 12;
+              key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP); int k = 0; while ((job.kind != JOB_NONE || drop_ticket) && k < 2000) { frame(); ++k; }
+              double e = 0; for (unsigned i = 0; i < lay_frames[0]; ++i) { e += (d[i] - 127.5) * (d[i] - 127.5); rails += d[i] <= 1 || d[i] >= 255; }
+              got[p][l] = 10 * log10(e / lay_frames[0] / (127.0 * 127.0)) - rin; }
+          mores[0][M_PATH] = IL_PATH_LINE; mores[0][M_DRIVE] = 8;
+          CHECK(peak == 32767 && fabs(got[0][1] - got[2][1]) < 1.5 && fabs(got[1][1] - got[2][1] - 3.5) < 1.5 && fabs(got[2][1] - got[2][0] - 12) < 1.0 && fabs(got[0][1] - got[0][0] - 12) < 1.0 && rails == 0,
+                "v0.33e: DRIVE 0 against the clip (%.1f dBFS rms): line %+.2f, mic %+.2f, comp %+.2f dB; -12 / +12: line %+.1f / %+.1f, mic %+.1f / %+.1f, comp %+.1f / %+.1f; rails %d",
+                rin, got[2][1], got[0][1], got[1][1], got[2][0], got[2][2], got[0][0], got[0][2], got[1][0], got[1][2], rails); } }
     // v0.5: a stereo cut comes in as a mono layer: L + R, L or R. The cut: L a sine, R silent; then L silent, R the sine
     { const unsigned char* d = (const unsigned char*)op1f_memory(0, 1) + 16;
       double e[3]; const int folds[3] = {FOLD_MIX, FOLD_L, FOLD_R};
       for (int f = 0; f < 3; ++f) {
-          lifted.clear(); for (int i = 0; i < 22050; ++i) { lifted.push_back((short)(1000 * sin(i * 0.0627))); lifted.push_back(0); }
+          // v0.33d: the sine at -18 dBFS (was -30: with the rms compensation at DRIVE +10 that is ~4 codes, the code's floor biased it)
+          lifted.clear(); for (int i = 0; i < 22050; ++i) { lifted.push_back((short)(4000 * sin(i * 0.0627))); lifted.push_back(0); }
           lifted_stereo = 1; mores[0][M_FOLD] = folds[f];
           key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP); int k = 0; while ((job.kind != JOB_NONE || drop_ticket) && k < 2000) { frame(); ++k; }
-          e[f] = 0; for (unsigned i = 2000; i < 12000; ++i) e[f] += (d[i] - 128.0) * (d[i] - 128.0);
+          { double mean = 0; for (unsigned i = 2000; i < 12000; ++i) mean += d[i]; mean /= 10000;   // v0.33d: about the block's mean (the code's floor)
+            e[f] = 0; for (unsigned i = 2000; i < 12000; ++i) e[f] += (d[i] - mean) * (d[i] - mean); }
           CHECK(lay_stereo[0] == 0 && lay_frames[0] > 14000 && lay_frames[0] < 15000, "stereo cut, fold %d: layer 1 mono, %u frames (22,050 stereo frames at 34 us)", folds[f], (unsigned)lay_frames[0]);
       }
       CHECK(fabs(10 * log10(e[0] / e[1]) + 6.02) < 0.5 && e[2] < e[1] * 1e-3, "L + R is L at -%.2f dB; R alone (silent here) %.1f dB under L", -10 * log10(e[0] / e[1]), 10 * log10(e[2] / e[1]));
@@ -236,32 +316,35 @@ int main() {
       files["0abc.ilm"] = f; mores[0][M_ID2] = 0xabc; int k = 0; do { frame(); ++k; } while ((job.kind != JOB_NONE || lay_frames[1] != 1000) && k < 50);
       const unsigned char* d2 = (const unsigned char*)op1f_memory(0, 1) + 401408 + 16;
       CHECK(lay_frames[1] == 1000 && lay_stereo[1] == 0 && d2[0] == 151 && d2[999] == 151, "a stereo file loads as a mono layer: %u frames, code %u (= (200 + 101 + 1) / 2)", (unsigned)lay_frames[1], d2[0]); }
-    // v0.4: the shift page, for the drop layer (layer 1 here)
-    CHECK(drop_target == 0 && turn(0, 1024, 1) == 0, "shift + blue stays the unit's (SAMPLE RATE)");
-    CHECK(turn(2, 3 * 1024, 1) == 1, "shift + grey is the page's"); frame();
-    CHECK(mores[0][vi(0, V_VOL)] == 52, "v0.11 VOLUME 1 on the grey knob: three detents, +3 dB (value %d)", mores[0][vi(0, V_VOL)]);
-    turn(1, 1024, 1); frame(); turn(1, 2 * 1024, 1); frame();
+    // v0.33: SOUND (EDIT WS page 2), for the drop layer (layer 1 here): TUNE, VOLUME, PLAY MODE (v0.4-v0.32: MAIN with shift)
+    CHECK(drop_target == 0 && turn(0, 1024, 1) == 1, "v0.33: shift + blue on MAIN is the pack's (MOD amount)"); frame();
+    CHECK(mores[0][M_MOD] == 1, "v0.33: MOD amount 1"); mores[0][M_MOD] = 0;
+    click(CLICK_OCHRE, 1); click(CLICK_OCHRE);
+    CHECK(loop_view == VIEW_SOUND && turn(0, 3 * 1024) == 1, "v0.33b: shift + ochre click, ochre click: SOUND takes blue (VOLUME)"); frame();
+    CHECK(mores[0][vi(0, V_VOL)] == 52, "v0.33b VOLUME 1 on the blue knob: three detents, +3 dB (value %d)", mores[0][vi(0, V_VOL)]);
+    turn(1, 1024); frame(); turn(1, 2 * 1024); frame();
     CHECK(mores[0][vi(0, V_TUNE)] == 300, "v0.11 TUNE 1 on the ochre knob: a semitone a detent: three detents, +3 st (%d)", mores[0][vi(0, V_TUNE)]);
-    CHECK(key(CLICK_OCHRE, OP1F_DOWN_SHIFT, 1) == 1 && tune_fine, "v0.11: shift + ochre click: TUNE fine"); key(CLICK_OCHRE, OP1F_UP, 1);
     turn(1, 1024, 1); frame(); turn(1, -3 * 1024, 1); frame(1); ppm("page_tune_fine.ppm");
-    CHECK(mores[0][vi(0, V_TUNE)] == 298 && !erase_armed, "v0.11 TUNE 1 fine: a cent a detent: +1 -3 cents (%d)", mores[0][vi(0, V_TUNE)]);
-    key(CLICK_OCHRE, OP1F_DOWN_SHIFT, 1); key(CLICK_OCHRE, OP1F_UP, 1); turn(1, 1024, 1); frame();
-    CHECK(!tune_fine && mores[0][vi(0, V_TUNE)] == 398, "v0.11: shift + ochre click again: semitones (%d)", mores[0][vi(0, V_TUNE)]);
-    { params[0][P_RATE] = 50; frame(1); static unsigned short a[224][480]; memcpy(a, fb, sizeof a);
-      heard_shift = 9; frame(1); const int same = !memcmp(a, fb, sizeof a); heard_shift = 0;
+    CHECK(mores[0][vi(0, V_TUNE)] == 298 && !erase_armed, "v0.33 TUNE 1 with shift: a cent a detent: +1 -3 cents (%d)", mores[0][vi(0, V_TUNE)]);
+    turn(1, 1024); frame();
+    CHECK(mores[0][vi(0, V_TUNE)] == 398, "v0.33: without shift: semitones again (%d)", mores[0][vi(0, V_TUNE)]);
+    CHECK(click(CLICK_OCHRE, 1) == 1 && loop_view == VIEW_NONE, "v0.33: shift + ochre click in SOUND: MAIN");
+    { loop_view = VIEW_SAMPLING; params[0][P_RATE] = 50; frame(0); static unsigned short a[224][480]; memcpy(a, fb, sizeof a);
+      heard_shift = 9; frame(0); const int same = !memcmp(a, fb, sizeof a); heard_shift = 0; loop_view = VIEW_NONE;
       heard_shift = 9; frame(0); static unsigned short c[224][480]; memcpy(c, fb, sizeof c); heard_shift = 0; frame(0); const int main_moves = memcmp(c, fb, sizeof c) != 0;
-      CHECK(same && main_moves, "v0.10 SAMPLE RATE (shift page) drawn as set: the same picture with an LFO's +9 heard; the main view still shows what is heard"); }
+      CHECK(same && main_moves, "v0.10 SAMPLE RATE (v0.33: on SAMPLING) drawn as set: the same picture with an LFO's +9 heard; MAIN still shows what is heard"); }
     mores[0][vi(0, V_TUNE)] = 202;
-    turn(3, 1024, 1); frame();
+    loop_view = VIEW_SOUND;
+    turn(3, 1024); frame();
     CHECK(mores[0][vi(0, V_MODE)] == IL_BWD && mores[0][vi(1, V_MODE)] == IL_FWD, "PLAY MODE 1: one detent, bwd; layer 2's untouched");
-    turn(3, 4 * 1024, 1); frame();
+    turn(3, 4 * 1024); frame();
     CHECK(mores[0][vi(0, V_MODE)] == 2, "v0.10 PLAY MODE 1: three modes, held at fwdbwd (%d)", mores[0][vi(0, V_MODE)]);
-    turn(3, -1024, 1); frame();
-    frame(1); ppm("page_shift_v4.ppm");
+    turn(3, -1024); frame();
+    frame(0); ppm("page_sound.ppm"); loop_view = VIEW_NONE;
     { char t[16]; tune_text(t, 202); char u[16]; tune_text(u, -150); char w[16]; vol_text(w, 0); char x2[16]; vol_text(x2, 73);
       CHECK(!strcmp(t, "+2st +2c") && !strcmp(u, "-1st -50c") && !strcmp(w, "-inf") && !strcmp(x2, "+24db"), "the values' texts: %s, %s, %s, %s", t, u, w, x2); }
     CHECK(turn(1, 1024, 0) == 0, "without shift the ochre knob is the unit's (RESO)");
-    CHECK(key(CLICK_OCHRE, OP1F_DOWN) == 0 && !tune_fine, "v0.11: a plain ochre click is still the unit's");
+    CHECK(key(CLICK_OCHRE, OP1F_DOWN) == 0, "a plain ochre click on MAIN is still the unit's");
     // BWD through the card's render: the note starts at layer 1's last frame played
     mores[0][vi(0, V_TUNE)] = 0;
     { static IlVoice v; static int out[256]; Op1fVoiceBlockMore b = {}; b.block.bytes = 60; b.block.slot = 0; b.block.frames = 128; b.block.out = out; b.block.values = params[0];
@@ -304,45 +387,54 @@ int main() {
     // and end in the knobs' colours; the loop's span and its crossfade zone when it is on
     { auto count = [](unsigned short c) { int n = 0; for (int y = WAVE1_Y; y < WAVE1_Y + WAVE_H; ++y) for (int x = WAVE_X; x < WAVE_X + WAVE_W; ++x) if (fb[y][x] == c) ++n; return n; };
       mores[0][mi(0, F_LOOP)] = 0; mores[0][mi(0, F_LSTART)] = 10; mores[0][mi(0, F_LSTART) + 1] = 0; mores[0][mi(0, F_LEND)] = 30; mores[0][mi(0, F_LEND) + 1] = 0;
-      frame(); const int main_off = count((unsigned short)LIGHT[0]) + count((unsigned short)LIGHT[1]), se = count((unsigned short)KNOB_COLOUR[0]) + count((unsigned short)KNOB_COLOUR[1]);
-      key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); frame(); const int loop_off = count((unsigned short)LIGHT[0]) + count((unsigned short)LIGHT[1]); ppm("page_loop_off.ppm");
+      frame(); const int main_off = count((unsigned short)LIGHT[2]) + count((unsigned short)LIGHT[3]), se = count((unsigned short)KNOB_COLOUR[0]) + count((unsigned short)KNOB_COLOUR[1]);
+      click(CLICK_OCHRE, 1); frame(); const int loop_off = count((unsigned short)LIGHT[2]) + count((unsigned short)LIGHT[3]); ppm("page_loop_off.ppm");
       mores[0][mi(0, F_LOOP)] = 1; frame(); int span = 0; for (int x = WAVE_X; x < WAVE_X + WAVE_W; ++x) if (fb[WAVE1_Y + WAVE_H - 5][x] == (unsigned short)INK) ++span;   // v0.14: the loop's dimension line
       const int fz0 = count((unsigned short)FADE_FILL);
-      CHECK(key(CLICK_RED, OP1F_DOWN) == 1 && fade_edit, "v0.17 LOOP: a red click turns the loop starts' knobs to the fades"); key(CLICK_RED, OP1F_UP);
-      turn(0, 1024); frame(); turn(0, 3 * 1024); frame(); turn(2, 1024); frame();
-      CHECK(mores[0][M_FADE] == 16 && mores[0][M_FADE + 1] == 1 && pos_of(mores[0], 0, F_LSTART) == 10u * 256u, "v0.10 LOOP fades: blue fade 1 (+1, then fast +15: %d), grey fade 2 (%d); the loop start stays", mores[0][M_FADE], mores[0][M_FADE + 1]);
+      const u32 le_was = pos_of(mores[0], 0, F_LEND), ls_was = pos_of(mores[0], 0, F_LSTART);
+      CHECK(click(CLICK_OCHRE) == 1 && loop_view == VIEW_SOUND, "v0.33b: SOUND (its grey knob: the loop's FADE)");
+      turn(2, 1024); frame(); turn(2, 3 * 1024); frame(); click(CLICK_RED); turn(2, 1024); frame(); click(CLICK_RED); frame();
+      CHECK(mores[0][M_FADE] == 16 && mores[0][M_FADE + 1] == 1 && pos_of(mores[0], 0, F_LEND) == le_was && pos_of(mores[0], 0, F_LSTART) == ls_was, "v0.33b SOUND fades on grey: fade 1 (+1, then fast +15: %d), a red click, fade 2 (%d); the loop points stay", mores[0][M_FADE], mores[0][M_FADE + 1]);
+      turn(2, 1024, 1); frame(); CHECK(mores[0][M_FADE] == 17, "v0.33b: with shift one a detent (%d)", mores[0][M_FADE]); turn(2, -1024, 1);
       frame(); const int fz = count((unsigned short)FADE_FILL); ppm("page_loop_fade.ppm");
-      key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP); turn(0, 1024); frame();
-      CHECK(!fade_edit && mores[0][M_FADE] == 16 && pos_of(mores[0], 0, F_LSTART) == snap_turn(region(0, 0) + HEAD, 1, lay_frames[0], 11u * 256u), "v0.17 LOOP: a red click again: the blue knob moves loop start 1 again (v0.25: a page on, snapped: %u)", pos_of(mores[0], 0, F_LSTART));
-      key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1);
+      click(CLICK_OCHRE); turn(2, 1024); frame();
+      CHECK(loop_view == VIEW_EDIT && mores[0][M_FADE] == 16 && pos_of(mores[0], 0, F_LSTART) == snap_turn(region(0, 0) + HEAD, 1, lay_frames[0], 11u * 256u), "v0.33: back on EDIT, grey moves loop start 1 (a page on, snapped: %u)", pos_of(mores[0], 0, F_LSTART));
+      click(CLICK_OCHRE, 1);
       CHECK(main_off > 20 && se > 20 && loop_off > 20 && span > 30 && fz0 == 0 && fz > 100, "v0.10: loop points dotted on the main view (%d px) and in LOOP (%d), start / end in the knobs' colours (%d), span %d px, crossfade shading %d then %d px", main_off, loop_off, se, span, fz0, fz);
       mores[0][mi(0, F_LOOP)] = 0; mores[0][M_FADE] = mores[0][M_FADE + 1] = 0; frame(); }
+    {   // v0.33b (Krikor): the markers follow EDIT's knobs for both layers: start blue, end ochre, loop points light grey / red
+        auto cnt2 = [](int y0, unsigned short c) { int n = 0; for (int y = y0; y < y0 + WAVE_H; ++y) for (int x = WAVE_X; x < WAVE_X + WAVE_W; ++x) if (fb[y][x] == c) ++n; return n; };
+        mores[0][mi(1, F_START)] = 1; mores[0][mi(1, F_END)] = 3; frame();
+        const int b2 = cnt2(WAVE2_Y, KNOB_COLOUR[0]), o2 = cnt2(WAVE2_Y, KNOB_COLOUR[1]), g2 = cnt2(WAVE2_Y, KNOB_COLOUR[2]), r2 = cnt2(WAVE2_Y, KNOB_COLOUR[3]), l2 = cnt2(WAVE2_Y, LIGHT[2]) + cnt2(WAVE2_Y, LIGHT[3]), old2 = cnt2(WAVE2_Y, LIGHT[0]) + cnt2(WAVE2_Y, LIGHT[1]);
+        CHECK(b2 > 20 && o2 > 20 && g2 == 0 && r2 == 0 && l2 > 20 && old2 == 0, "v0.33b: layer 2's markers: start blue (%d px), end ochre (%d), loop points light grey / red (%d); no grey / red ticks (%d %d), no old lights (%d)", b2, o2, l2, g2, r2, old2);
+        mores[0][mi(1, F_START)] = 0; mores[0][mi(1, F_END)] = 4095; frame(); }
     // v0.10: layer 2 without a sample of its own: layer 1 taller, layer 2 a line ("drop here" beside its number when chosen)
     { const unsigned keep2 = lay_frames[1]; lay_frames[1] = 0; frame(); const unsigned short c = fb[WAVE1_Y + 70][WAVE_X + 200];
       CHECK(c != 0, "v0.10: layer 2 empty: layer 1's box reaches row %d", WAVE1_Y + 70);
-      key(CLICK_GREY, OP1F_DOWN); key(CLICK_GREY, OP1F_UP); frame(); ppm("page_layer2_empty.ppm");
-      int dropping = 0; for (int x = 15; x < 38; ++x) if (fb[KEYS_Y + 4][x] == (unsigned short)WHITE) ++dropping;   // v0.28: "2 drop" left of the keyboard
-      int kb = 0; for (int x = KB_X; x < KB_X + 392; ++x) if (fb[KEYS_Y + 9][x] != 0) ++kb;
-      turn(3, 1024, 1); frame();
-      CHECK(dropping > 10 && mores[0][vi(1, V_MODE)] == 0, "v0.10: \"drop\" beside layer 2's number when chosen (v0.28: left of the keyboard, %d px); its PLAY MODE not turned (it plays layer 1's way)", dropping);
+      click(CLICK_RED); frame(); ppm("page_layer2_empty.ppm");
+      int dropping = 0; for (int y = KEYS_Y + 1; y < KEYS_Y + 10; ++y) for (int x = 15; x < 42; ++x) if (fb[y][x] == (unsigned short)WHITE) ++dropping;   // v0.28: "2 drop" left of the keyboard (v0.30: "DROP", 6x9)
+      int kb = 0; for (int x = KB_X; x < KB_X + KBW; ++x) if (fb[KEYS_Y + 9][x] != 0) ++kb;
+      loop_view = VIEW_SOUND; turn(3, 1024); frame(); loop_view = VIEW_NONE;
+      CHECK(dropping > 60 && mores[0][vi(1, V_MODE)] == 0, "v0.10: \"drop\" beside layer 2's number when chosen (v0.28: left of the keyboard, v0.30 DROP 6x9, %d px); its PLAY MODE not turned (it plays layer 1's way)", dropping);
       CHECK(kb > 300, "v0.28: the keyboard drawn with layer 2 empty (%d px of its bottom row)", kb);
-      key(CLICK_GREY, OP1F_DOWN); key(CLICK_GREY, OP1F_UP); lay_frames[1] = keep2; frame(); }
-    // erase: one shift + grey click arms, a second one erases; once alone, or two 200 frames apart, do not
+      click(CLICK_RED); lay_frames[1] = keep2; frame(); }
+    // erase (v0.33: shift + red, any page): one click arms, a second one erases; once alone, or two 200 frames apart, do not
     mores[0][mi(0, F_LOOP)] = 1; mores[0][mi(0, F_START)] = 12; mores[0][mi(0, F_END)] = 30; mores[0][vi(0, V_VOL)] = 60; mores[0][vi(0, V_TUNE)] = 300; mores[0][vi(0, V_MODE)] = IL_PPF;
     const int id1 = mores[0][M_ID1];
-    CHECK(key(CLICK_GREY, OP1F_DOWN_SHIFT, 1) == 1 && drop_target == 0, "shift + grey click taken, the drop layer unchanged"); key(CLICK_GREY, OP1F_UP, 1);
+    CHECK(key(CLICK_RED, OP1F_DOWN_SHIFT, 1) == 1 && drop_target == 0, "shift + red click taken, the drop layer unchanged"); key(CLICK_RED, OP1F_UP, 1);
     frame(1); ppm("page_erase_armed.ppm");
     CHECK(erase_armed && mores[0][M_ID1] == id1 && lay_frames[0] > 0, "one click: armed, nothing erased");
     for (int i = 0; i < 200; ++i) frame();
-    key(CLICK_GREY, OP1F_DOWN_SHIFT, 1); key(CLICK_GREY, OP1F_UP, 1); frame();
+    click(CLICK_RED, 1); frame();
     CHECK(mores[0][M_ID1] == id1 && lay_frames[0] > 0 && erase_armed, "a second click 200 frames later: armed again, nothing erased");
-    key(CLICK_GREY, OP1F_DOWN_SHIFT, 1); key(CLICK_GREY, OP1F_UP, 1); frame(); frame();
+    click(CLICK_GREY, 1); frame(); click(CLICK_RED, 1); frame(); frame();
+    CHECK(loop_view == VIEW_KEYMAP, "v0.33: the second click on EDIT MAP's KEYMAP (shift + grey click went there)");
     { char nm[12]; file_name(nm, (u32)id1);
       CHECK(mores[0][M_ID1] == 0 && lay_frames[0] == 0 && files.count(nm), "two clicks: layer 1 erased (its id 0, no frames), its file %s still there", nm);
       bool starts_back = true; for (int i = 0; i < 9; ++i) if (mores[0][i] != mstarts[i]) starts_back = false;
       CHECK(starts_back && mores[0][vi(0, V_VOL)] == 49 && mores[0][vi(0, V_TUNE)] == 0 && mores[0][vi(0, V_MODE)] == IL_FWD && mores[0][M_ID2] == 0xabc,
             "v0.5: layer 1's loop, start, end, VOLUME, TUNE, MODE back to their starts; layer 2 untouched"); }
-    frame(); ppm("page_erased.ppm");
+    frame(); ppm("page_erased.ppm"); click(CLICK_GREY, 1);
     for (int i = 0; i < 5; ++i) frame();
     CHECK(lay_frames[0] == 0 && job.kind == JOB_NONE, "and it stays erased (nothing reloads it)");
     // a refused drop
@@ -365,40 +457,35 @@ int main() {
     CHECK(lay_frames[0] > 0 && drop_refused == 0, "that drop lands in layer 1 (%u frames)", (unsigned)lay_frames[0]);
     // v0.15: SAMPLE RATE turned the other way; OUTPUT; the loop end's zoom shows the join
     CHECK(lay_st[0] == (u32)rate_st(params[0][P_RATE]) && rate_st(95) == 34 && rate_st(99) == 30 && rate_st(30) == 99, "v0.15 SAMPLE RATE: the last drop at value %d = %u us; 95 = 34 us, 99 = 30 us (33.3 kHz), 30 = 99 us", params[0][P_RATE], (unsigned)lay_st[0]);
-    { loop_view = VIEW_NONE; out_edit = 0; mores[0][M_OUT] = 0; double pk0, pk6, pk24; params[0][P_MIX] = 50; params[0][P_FREQ] = 99;
+    { loop_view = VIEW_NONE; mores[0][M_OUT] = 0; double pk0, pk6, pk24; params[0][P_MIX] = 50; params[0][P_FREQ] = 99;
       const double r0 = render_note(0, 40, &pk0);
-      CHECK(turn(3, 1024) == 0, "v0.17: on LAYER MIX the red knob is the unit's");
-      CHECK(key(CLICK_RED, OP1F_DOWN) == 1 && out_edit && loop_view == VIEW_NONE, "v0.17: a red click on the main view: the red knob sets OUTPUT"); key(CLICK_RED, OP1F_UP);
-      CHECK(turn(3, 6 * 1024) == 1, "the red turn is taken"); frame();
+      CHECK(turn(3, 1024) == 0, "v0.33: the red knob is the unit's (LAYER MIX)");
+      CHECK(turn(3, 6 * 1024, 1) == 1, "v0.33: shift + red on MAIN is the pack's (OUTPUT)"); frame();
       const double r6 = render_note(0, 40, &pk6);
       CHECK(mores[0][M_OUT] == 6 && fabs(20 * log10(r6 / r0) - 6) < 0.1, "OUTPUT +6 dB: %d, the level %+.2f dB", mores[0][M_OUT], 20 * log10(r6 / r0));
-      frame(); ppm("page_output.ppm");
-      turn(3, 40 * 1024); frame();
+      frame(1); ppm("page_output.ppm");
+      turn(3, 40 * 1024, 1); frame();
       const double r24 = render_note(0, 40, &pk24);
       CHECK(mores[0][M_OUT] == 24 && pk24 <= 1.0 && r24 > r6, "OUTPUT held at +24 dB; the output held at full scale (peak %.3f, rms %+.1f dB)", pk24, 20 * log10(r24 / r0));
-      mores[0][M_OUT] = 0;
-      CHECK(key(CLICK_RED, OP1F_DOWN) == 1 && !out_edit, "v0.17: a red click again: LAYER MIX"); key(CLICK_RED, OP1F_UP);
-      CHECK(turn(3, 1024) == 0, "the red knob is the unit's again"); mores[0][M_OUT] = 0; }
+      mores[0][M_OUT] = 0; }
     {   // the loop end zoomed: the column left of the middle shows the frame before the loop end, the middle the loop start
       mores[0][mi(0, F_LOOP)] = 1; mores[0][mi(0, F_LSTART)] = 1; mores[0][mi(0, F_LSTART) + 1] = 0; mores[0][mi(0, F_LEND)] = 3; mores[0][mi(0, F_LEND) + 1] = 100;
-      key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1);
-      CHECK(loop_view == VIEW_LOOP, "LOOP");
-      turn(1, 1024, 1); frame(1);
+      click(CLICK_OCHRE, 1);
+      CHECK(loop_view == VIEW_EDIT, "EDIT");
+      turn(3, 1024, 1); frame(1);
       const int le = 3 * 256 + 101, ls = 256;
-      CHECK(lay_frames[0] > 4u * 256u && mores[0][mi(0, F_LEND) + 1] == 101, "shift + ochre: loop end 1 a frame on (%d; layer %u frames)", mores[0][mi(0, F_LEND) + 1], (unsigned)lay_frames[0]);
+      CHECK(lay_frames[0] > 4u * 256u && mores[0][mi(0, F_LEND) + 1] == 101, "shift + red: loop end 1 a frame on (%d; layer %u frames)", mores[0][mi(0, F_LEND) + 1], (unsigned)lay_frames[0]);
       int red = 0, redx = -1; for (int x = WAVE_X; x < WAVE_X + WAVE_W; ++x) if (fb[WAVE1_Y + 1][x] == (unsigned short)KNOB_COLOUR[3]) { ++red; redx = x; }
       CHECK(red == 1 && redx == WAVE_X + WAVE_W / 2 - 1, "the loop end's point at the join, left of the middle (column %d)", redx - WAVE_X);
       ppm("page_loop_join.ppm"); (void)le; (void)ls;
-      key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); }
+      click(CLICK_OCHRE, 1); }
     {   // v0.17: AUTO PAN (INPUT view, grey knob): each note the next of 8 places; 0: both sides as before (to the bit)
-      loop_view = VIEW_NONE; mores[0][M_OUT] = 0; mores[0][M_PAN] = 0; out_edit = 1; params[0][P_MIX] = 50; params[0][P_FREQ] = 99;
-      CHECK(key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1) == 1 && loop_view == VIEW_INPUT, "shift + blue click opens INPUT"); key(CLICK_BLUE, OP1F_UP);
-      CHECK(turn(2, 1024) == 1, "v0.17: INPUT takes grey (AUTO PAN)"); frame();
-      CHECK(mores[0][M_PAN] == 1, "AUTO PAN 1 after a detent"); turn(2, 3 * 1024); frame();
-      CHECK(mores[0][M_PAN] == 16, "fast turn: 5 a detent (%d)", mores[0][M_PAN]); turn(2, 30 * 1024); frame();
-      CHECK(mores[0][M_PAN] == 100, "held at 100 (%d)", mores[0][M_PAN]); ppm("page_input_pan.ppm"); turn(2, -200 * 1024); frame();
-      CHECK(mores[0][M_PAN] == 0, "held at 0 (off)"); frame(); ppm("page_input_off.ppm");
-      key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP);
+      loop_view = VIEW_NONE; mores[0][M_OUT] = 0; mores[0][M_PAN] = 0; params[0][P_MIX] = 50; params[0][P_FREQ] = 99;
+      CHECK(turn(2, 1024, 1) == 1 && turn(2, 0) == 0, "v0.33: MAIN with shift takes grey (WIDTH, was AUTO PAN); without shift it is the unit's"); frame();
+      CHECK(mores[0][M_PAN] == 1, "WIDTH 1 after a detent"); turn(2, 3 * 1024, 1); frame();
+      CHECK(mores[0][M_PAN] == 16, "fast turn: 5 a detent (%d)", mores[0][M_PAN]); turn(2, 30 * 1024, 1); frame(1);
+      CHECK(mores[0][M_PAN] == 100, "held at 100 (%d)", mores[0][M_PAN]); ppm("page_main_shift_width.ppm"); turn(2, -200 * 1024, 1); frame();
+      CHECK(mores[0][M_PAN] == 0, "held at 0 (off)"); frame(1); ppm("page_main_shift_off.ppm");
       // renders: AUTO PAN 0 against no AUTO PAN value at all (an older sound): the same to the bit
       static IlVoice va, vb; static int oa[256], ob[256];
       auto blk = [&](IlVoice* v, int* o, unsigned cnt, unsigned ev) { Op1fVoiceBlockMore b = {}; b.block.bytes = 60; b.block.slot = 0; b.block.frames = 128; b.block.rate = 88200; b.block.out = o;
@@ -426,9 +513,11 @@ int main() {
           for (int k = 0; k < 256; k += 2) { el += (double)oa[k] * oa[k]; er += (double)oa[k + 1] * oa[k + 1]; em += (double)ob[k] * ob[k]; } }
         const double gl = sqrt(el / em), gr = sqrt(er / em), wl = 1 + 0.5 * (L14[3] / 16384.0 - 1), wr = 1 + 0.5 * (R14[3] / 16384.0 - 1);
         CHECK(fabs(20 * log10(gl / wl)) < 0.05 && fabs(20 * log10(gr / wr)) < 0.05, "AUTO PAN 50, place 3: left %+.2f dB, right %+.2f dB (halfway: %+.2f / %+.2f)", 20 * log10(gl), 20 * log10(gr), 20 * log10(wl), 20 * log10(wr)); }
+      const int kv0 = mores[0][vi(0, V_VOL)], kv1 = mores[0][vi(1, V_VOL)]; mores[0][vi(0, V_VOL)] = mores[0][vi(1, V_VOL)] = 73;   // v0.33: the layers +24 dB (their level now set by the compensation)
       mores[0][M_OUT] = 24; mores[0][M_PAN] = 100; pan_next[0] = 3; { int pk = 0, sat = 1;
         for (int n = 0; n < 40; ++n) { blk(&va, oa, 32, n == 0 ? OP1F_VOICE_FRESH | OP1F_VOICE_BEGINS : 0); for (int k = 0; k < 256; ++k) { const int a = oa[k] < 0 ? -oa[k] : oa[k]; if (a > pk) pk = a; } }
         sat = pk > 2000000000; CHECK(sat, "OUTPUT +24 dB with AUTO PAN 100 (left +2.6 dB): held at full scale, no wrap (peak %d)", pk); }
+      mores[0][vi(0, V_VOL)] = kv0; mores[0][vi(1, V_VOL)] = kv1;
       {   // a chord held (3 voices sounding on places 0, 1, 2), one more voice playing note after note: places 3..7, then 3
           // again (0, 1, 2 still sounding are skipped); once the chord has gone to rest, 0 again
           mores[0][M_OUT] = 0; mores[0][M_PAN] = 100; pan_next[0] = 0; for (int i = 0; i < 8; ++i) place_owner[0][i] = 0;
@@ -443,13 +532,14 @@ int main() {
       mores[0][M_OUT] = 0; mores[0][M_PAN] = 0; }
     {   // v0.18: oscillator 2 modulating oscillator 1 (INPUT: red the amount, shift + red click the type)
       loop_view = VIEW_NONE; mores[0][M_OUT] = 0; mores[0][M_PAN] = 0; mores[0][M_MOD] = 0; mores[0][M_MODT] = 0; params[0][P_MIX] = 50; params[0][P_FREQ] = 99;
-      key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1); key(CLICK_BLUE, OP1F_UP, 1);
-      CHECK(turn(3, 1024) == 1, "v0.18: INPUT takes red (the modulation)"); frame();
-      CHECK(mores[0][M_MOD] == 1, "the amount 1 after a detent"); turn(3, -1024); frame();
-      int types[5]; for (int i = 0; i < 5; ++i) { types[i] = mores[0][M_MODT]; key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); frame(); }
-      CHECK(loop_view == VIEW_INPUT && types[0] == 0 && types[1] == 1 && types[2] == 2 && types[3] == 3 && types[4] == 0, "shift + red click in INPUT: the type ring, fm, am, sync, ring (%d %d %d %d %d); INPUT stays up", types[0], types[1], types[2], types[3], types[4]);
-      mores[0][M_MOD] = 40; mores[0][M_MODT] = 1; frame(); ppm("page_input_mod.ppm"); mores[0][M_MOD] = 0;
-      key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP);
+      CHECK(turn(0, 1024, 1) == 1, "v0.33: MAIN with shift takes blue (MOD amount)"); frame();
+      CHECK(mores[0][M_MOD] == 1, "the amount 1 after a detent"); turn(0, 3 * 1024, 1); frame();
+      CHECK(mores[0][M_MOD] == 16, "fast turn: 5 a detent (%d)", mores[0][M_MOD]); turn(0, 300 * 1024, 1); frame();
+      CHECK(mores[0][M_MOD] == 100, "held at 100"); turn(0, -300 * 1024, 1); frame();
+      int types[5]; for (int i = 0; i < 5; ++i) { types[i] = mores[0][M_MODT]; turn(1, 1024, 1); frame(); }
+      CHECK(loop_view == VIEW_NONE && mores[0][M_MOD] == 0 && types[0] == 0 && types[1] == 1 && types[2] == 2 && types[3] == 3 && types[4] == 3, "v0.33: shift + ochre turned: MOD TYPE ring, fm, am, sync, held at sync (%d %d %d %d %d)", types[0], types[1], types[2], types[3], types[4]);
+      turn(1, -1024, 1); frame(); CHECK(mores[0][M_MODT] == 2, "and back: am");
+      mores[0][M_MOD] = 40; mores[0][M_MODT] = 1; frame(1); ppm("page_main_shift_mod.ppm"); mores[0][M_MOD] = 0;
       static IlVoice va, vb; static int oa[256], ob[256];
       auto blk = [&](IlVoice* v, int* o, unsigned cnt, unsigned ev) { Op1fVoiceBlockMore b = {}; b.block.bytes = 60; b.block.slot = 0; b.block.frames = 128; b.block.rate = 88200; b.block.out = o;
           b.block.values = params[0]; b.block.step = 21426141u; b.block.state = v; b.more = mores[0]; b.more_count = cnt; b.block.events = ev; illusions_render(&b.block); };
@@ -491,6 +581,12 @@ int main() {
     }
     {   // v0.20: factory presets (illusions_presets.h): a sound with a code and its values at their starts gets the preset
         const u32 S = 5, T = 6; const IlPreset* pr = 0; for (u32 i = 0; i < (u32)IL_PRESET_COUNT; ++i) if (IL_PRESET[i].more[M_ID2]) pr = &IL_PRESET[i];
+        if (!pr) {   // v0.31: no presets in this pack (the test sounds taken out, the factory ones to come): a code is set back
+            riding |= 1u << T; for (int i = 0; i < (int)MORES; ++i) mores[T][i] = IL_MORE_START[i];
+            params[T][P_PRESET] = 32704; for (int i = 0; i < PRESET_GIVE_UP + 2; ++i) frame();   // "sine", left on a unit by v0.25-v0.30
+            CHECK(IL_PRESET_COUNT == 0 && params[T][P_PRESET] == 0 && mores[T][M_ID1] == 0 && presets_applied == 0, "v0.31: no presets in this pack: a test sound left on the unit (code 32704) set back to 0, nothing given");
+            riding &= ~(1u << T);
+        } else {
         CHECK(pr != 0, "a test preset with two layers of its own (%s)", pr ? pr->name : "none");
         for (int i = 0; i < (int)MORES; ++i) mores[S][i] = mores[T][i] = IL_MORE_START[i];
         const size_t files_before = files.size();
@@ -533,33 +629,40 @@ int main() {
             n = 0; while ((params[T][P_PRESET] || job.kind != JOB_NONE) && n < 400) { frame(); ++n; }
             for (int i = 0; i < (int)MORES; ++i) if (mores[T][i] != IL_PRESET[k].more[i]) all = 0;
             if (IL_PRESET[k].more[M_ID1] && lay_frames[2 * T] != get_u32(preset_file((u32)IL_PRESET[k].more[M_ID1])->data + 4)) all = 0;
+            // v0.34: each preset's note sounds; with a modulation, the same note at MOD 0 comes out otherwise
+            riding |= 1u << T; double pk3; const double r1 = render_note(T, 60, &pk3); const double sg1 = render_sig; int moved = 1;
+            const int amt = mores[T][M_MOD];
+            if (amt) { mores[T][M_MOD] = 0; render_note(T, 60, &pk3); moved = render_sig != sg1; mores[T][M_MOD] = amt; }
+            CHECK(r1 > 0.003 && moved, "v0.34: preset %s sounds (rms %.3f)%s", IL_PRESET[k].name, r1,
+                  amt ? (moved ? ", its modulation changes it" : ", its modulation does NOT change it") : "");
         }
         CHECK(all, "each of the %d presets given and its layer 1 loaded", (int)IL_PRESET_COUNT);
         // the ids of the factory layers: names never asked of the disk; a drop never takes one (the range 0xffc0..)
         int ids = 1; for (u32 i = 0; i < (u32)IL_PRESET_FILE_COUNT; ++i) if (IL_PRESET_FILE[i].id < (u32)IL_PRESET_ID_LOW || IL_PRESET_FILE[i].id > 0xfffeu) ids = 0;
         CHECK(ids, "the factory layers' ids are in 0xffc1..0xfffe");
         riding &= ~((1u << S) | (1u << T));
+        }
     }
-    {   // v0.21: KEYS (Krikor): the way in (EDIT, then a red click), its knobs and clicks, the zones in render
+    {   // v0.21 keymap (v0.33: EDIT MAP, shift + grey click; grey click KEYMAP <> VEL), its knobs and clicks, the zones in render
         loop_view = VIEW_NONE; frame();
-        key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); frame();
-        CHECK(loop_view == VIEW_EDIT, "v0.21: shift + red click: EDIT");
-        key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP); frame();
-        CHECK(loop_view == VIEW_KEYS, "v0.21: in EDIT a red click: KEYS");
-        key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP); frame();
-        CHECK(loop_view == VIEW_EDIT, "v0.21: in KEYS a red click: back to EDIT");
-        key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP); key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); frame();
-        CHECK(loop_view == VIEW_LOOP, "v0.21: in KEYS shift + red click: LOOP");
-        key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1); key(CLICK_RED, OP1F_DOWN_SHIFT, 1); key(CLICK_RED, OP1F_UP, 1);
-        key(CLICK_RED, OP1F_DOWN); key(CLICK_RED, OP1F_UP); frame();
-        CHECK(loop_view == VIEW_KEYS, "v0.21: main -> EDIT -> KEYS again");
+        click(CLICK_GREY, 1); frame();
+        CHECK(loop_view == VIEW_KEYMAP, "v0.33: shift + grey click: EDIT MAP on its first page, KEYMAP");
+        click(CLICK_GREY); frame();
+        CHECK(loop_view == VIEW_VEL, "v0.33: in KEYMAP a grey click: VEL");
+        click(CLICK_GREY); frame();
+        CHECK(loop_view == VIEW_KEYMAP, "v0.33: in VEL a grey click: back to KEYMAP");
+        click(CLICK_GREY); click(CLICK_GREY, 1); frame();
+        CHECK(loop_view == VIEW_NONE, "v0.33: in VEL shift + grey click: MAIN");
+        click(CLICK_GREY, 1); frame();
+        CHECK(loop_view == VIEW_KEYMAP, "v0.33: MAIN -> EDIT MAP again: KEYMAP (its first page)");
+        CHECK(click(CLICK_OCHRE, 1) == 0 && click(CLICK_BLUE, 1) == 0 && loop_view == VIEW_KEYMAP, "v0.33 KEYMAP: shift + ochre / blue clicks are not the page's");
         for (int i = (int)M_KEYS; i < (int)MORES; ++i) mores[0][i] = IL_MORE_START[i];
         CHECK(mores[0][M_KEYS] == 0 && mores[0][M_SPLIT] == 60 && mores[0][M_XFADE] == 12 && mores[0][M_XOFF] == 0 && mores[0][M_KMOD] == 0, "v0.21: the starts: off, split c4, xfade 12, offset 0, mod on");
         ppm("page_keys_off.ppm");
         key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP); frame();
         CHECK(mores[0][M_KEYS] == 1, "v0.21: a blue click: keys on");
-        int km[3]; for (int i = 0; i < 3; ++i) { key(CLICK_GREY, OP1F_DOWN); key(CLICK_GREY, OP1F_UP); frame(); km[i] = mores[0][M_KMOD]; }
-        CHECK(km[0] == 1 && km[1] == 2 && km[2] == 0, "v0.21: grey clicks: mod off, follows the fade, on (%d %d %d)", km[0], km[1], km[2]);
+        int km[3]; for (int i = 0; i < 3; ++i) { click(CLICK_OCHRE); frame(); km[i] = mores[0][M_KMOD]; }
+        CHECK(km[0] == 1 && km[1] == 2 && km[2] == 0 && loop_view == VIEW_KEYMAP, "v0.33: ochre clicks (was grey): mod off, follows the fade, on (%d %d %d)", km[0], km[1], km[2]);
         turn(0, 1024); frame(); turn(1, 1024); frame(); turn(1, 1024, 1); frame(); turn(2, -1024); frame(); turn(3, 3 * 1024); frame();
         CHECK(mores[0][M_SPLIT] == 61 && mores[0][M_XFADE] == 13 && mores[0][M_XOFF] == 1 && mores[0][M_OCT1] == -1 && mores[0][M_OCT2] == 3,
               "v0.21: blue split +1, ochre xfade +1, shift + ochre offset +1, grey oct 1 -1, red oct 2 +3 (v0.22: up to +4) (%d %d %d %d %d)",
@@ -646,38 +749,73 @@ int main() {
             heard_oct[0] = 0; memset((void*)lit_note, 0, sizeof lit_note);
             mores[0][M_SPLIT] = 60; mores[0][M_XFADE] = 12;
         }
-        {   // v0.23 (Krikor) VEL/KEYS: four pages, shift + blue click the next, blue click on / off, each page its values
+        {   // v0.33 (Krikor): one VEL page (grey click from KEYMAP): one curve, DETUNE / MOD AMT at 0 off, a blue click sets MIX
             frame();
-            CHECK(loop_view == VIEW_KEYS && kpage == KP_KEYS, "v0.23: KEYS view opens on keymap");
-            CHECK(key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1) == 1 && kpage == KP_MIX && loop_view == VIEW_KEYS, "v0.23: shift + blue click: vel mix"); key(CLICK_BLUE, OP1F_UP, 1); frame();
+            CHECK(loop_view == VIEW_KEYMAP, "v0.33: EDIT MAP on KEYMAP");
+            CHECK(click(CLICK_GREY) == 1 && loop_view == VIEW_VEL, "v0.33: a grey click: VEL"); frame();
             CHECK(mores[0][vm(KP_MIX, VF_ON)] == 0 && mores[0][vm(KP_MIX, VF_SPLIT)] == 64 && mores[0][vm(KP_MIX, VF_XFADE)] == 32, "v0.23: vel mix starts off, split 64, xfade 32");
             frame(); ppm("page_vel_mix_off.ppm");
             const int keys_was = mores[0][M_KEYS];
-            key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP); frame();
-            CHECK(mores[0][vm(KP_MIX, VF_ON)] == 1 && mores[0][M_KEYS] == keys_was, "v0.23: blue click on vel mix turns vel mix on, keymap untouched");
+            click(CLICK_BLUE); frame();
+            CHECK(mores[0][vm(KP_MIX, VF_ON)] == 1 && mores[0][vm(KP_MIX, VF_GREY)] == 0 && mores[0][M_KEYS] == keys_was, "v0.33: a blue click on VEL: MIX 1>2 (vel mix on, way 1>2), keymap untouched");
             const int kmod_was = mores[0][M_KMOD];
-            key(CLICK_GREY, OP1F_DOWN); key(CLICK_GREY, OP1F_UP); frame();
-            CHECK(mores[0][M_KMOD] == kmod_was, "v0.23: grey click on a vel page leaves keymap's modulation");
-            turn(0, 1024); turn(1, 1024); turn(2, 5 * 1024); turn(3, 4 * 1024); frame();
-            CHECK(mores[0][vm(KP_MIX, VF_SPLIT)] == 65 && mores[0][vm(KP_MIX, VF_XFADE)] == 33 && mores[0][vm(KP_MIX, VF_GREY)] == 1 && mores[0][vm(KP_MIX, VF_RET)] == 16,
-                  "v0.24: vel mix: blue split, ochre xfade, grey way held at 1, red return 4 fast detents = 16 (%d %d %d %d)", mores[0][vm(KP_MIX, VF_SPLIT)], mores[0][vm(KP_MIX, VF_XFADE)], mores[0][vm(KP_MIX, VF_GREY)], mores[0][vm(KP_MIX, VF_RET)]);
-            turn(1, 200 * 1024); turn(3, 200 * 1024); frame();
-            CHECK(mores[0][vm(KP_MIX, VF_RET)] == 127, "v0.24: red return held at 127 (%d)", mores[0][vm(KP_MIX, VF_RET)]);
-            turn(3, -200 * 1024); frame(); turn(3, 1024); frame();
-            CHECK(mores[0][vm(KP_MIX, VF_RET)] == 1, "v0.24: red return down to 0 and a slow detent up: 1 (%d)", mores[0][vm(KP_MIX, VF_RET)]);
+            CHECK(click(CLICK_OCHRE) == 0 && mores[0][M_KMOD] == kmod_was, "v0.33: an ochre click on VEL is not the page's; keymap's modulation untouched"); frame();
+            turn(0, 1024); turn(1, 1024); turn(0, 4 * 1024, 1); frame();
+            int shared = 1; for (u32 p = KP_MIX; p <= KP_MOD; ++p) if (mores[0][vm(p, VF_SPLIT)] != 65 || mores[0][vm(p, VF_XFADE)] != 33) shared = 0;
+            CHECK(shared && mores[0][vm(KP_MIX, VF_RET)] == 16 && mores[0][vm(KP_DET, VF_RET)] == 0 && mores[0][vm(KP_MOD, VF_RET)] == 0,
+                  "v0.34 VEL: blue split 65, ochre xfade 33 in vel mix, det and mod (one curve); shift + blue 4 fast detents: vel mix's own RETURN 16");
+            turn(2, 5 * 1024); frame();
+            CHECK(mores[0][vm(KP_DET, VF_GREY)] == 20 && mores[0][vm(KP_DET, VF_ON)] == 1 && mores[0][vm(KP_MOD, VF_ON)] == 0, "v0.33 VEL: grey DETUNE +20 (5 fast detents x 4): vel det on");
+            turn(2, -5 * 1024); frame();
+            CHECK(mores[0][vm(KP_DET, VF_GREY)] == 0 && mores[0][vm(KP_DET, VF_ON)] == 0, "v0.33 VEL: DETUNE back to 0: off");
+            turn(3, 1024); frame(1); ppm("page_vel_shift.ppm");
+            CHECK(mores[0][vm(KP_MOD, VF_GREY)] == 1 && mores[0][vm(KP_MOD, VF_ON)] == 1 && mores[0][vm(KP_DET, VF_GREY)] == 0, "v0.34 VEL: red MOD AMT +1: vel mod on; DETUNE untouched");
+            turn(3, 300 * 1024); frame();
+            CHECK(mores[0][vm(KP_MOD, VF_GREY)] == 100, "v0.23: vel mod amount held at +100");
+            turn(3, -300 * 1024); frame();
+            CHECK(mores[0][vm(KP_MOD, VF_GREY)] == -100 && mores[0][vm(KP_MOD, VF_ON)] == 1, "vel mod amount held at -100 (on)");
+            turn(2, -3 * 1024); frame(); turn(2, -200 * 1024); frame();
+            CHECK(mores[0][vm(KP_DET, VF_GREY)] == -99 && mores[0][vm(KP_DET, VF_ON)] == 1, "v0.23: vel det amount held at -99 (%d)", mores[0][vm(KP_DET, VF_GREY)]);
+            turn(2, 1024, 1); turn(2, 1024, 1); frame();
+            CHECK(mores[0][vm(KP_DET, VF_RET)] == 2 && mores[0][vm(KP_DET, VF_GREY)] == -99 && mores[0][vm(KP_MIX, VF_RET)] == 16 && mores[0][vm(KP_MOD, VF_RET)] == 0,
+                  "v0.34 VEL: shift + grey: vel det's own RETURN 2 (two slow detents), its amount and the other returns untouched");
+            turn(3, 200 * 1024, 1); frame();
+            CHECK(mores[0][vm(KP_MOD, VF_RET)] == 127 && mores[0][vm(KP_MOD, VF_GREY)] == -100 && mores[0][vm(KP_DET, VF_RET)] == 2, "v0.34 VEL: shift + red: vel mod's RETURN held at 127, its amount untouched");
+            turn(3, -200 * 1024, 1); turn(0, -200 * 1024, 1); frame();
+            CHECK(mores[0][vm(KP_MOD, VF_RET)] == 0 && mores[0][vm(KP_MIX, VF_RET)] == 0, "v0.34 VEL: mod and mix returns down to 0 (off)");
+            turn(1, 200 * 1024); turn(1, 3 * 1024, 1); frame(1); ppm("page_vel_offset.ppm");
+            CHECK(mores[0][M_VOFF] == 12 && mores[0][vm(KP_MIX, VF_XFADE)] == 127 && mores[0][M_XOFF] == 0, "v0.34 VEL: shift + ochre: OFFSET +12 (3 fast detents), xfade and keymap's offset untouched");
+            turn(1, 200 * 1024, 1); frame(); const int vo_hi = mores[0][M_VOFF]; turn(1, -400 * 1024, 1); frame();
+            CHECK(vo_hi == 64 && mores[0][M_VOFF] == -64, "v0.34 VEL: OFFSET held at +64 / -64");
+            mores[0][M_VOFF] = 0;
+            CHECK(il_vel_t(80, 64, 0, 20) == 0u && il_vel_t(84, 64, 0, 20) == 65536u && il_vel_t(64, 64, 32, 0) == 32768u && il_vel_t(84, 64, 32, 20) == 32768u && il_vel_t(64, 64, 32, 0) == il_vel_t(64, 64, 32, 0),
+                  "v0.34: il_vel_t with an offset: the split moves by it (hard split at 84; the fade's middle at 84)");
+            {   // the offset reaches the voice: vel mix at velocity 74, split 64, xfade 0: layer 2 with offset 0, layer 1 with +20
+                IlVoice lv; int mm[MORES]; for (int i = 0; i < (int)MORES; ++i) mm[i] = mores[0][i];
+                mm[vm(KP_MIX, VF_ON)] = 1; mm[vm(KP_MIX, VF_GREY)] = 0; mm[vm(KP_MIX, VF_SPLIT)] = 64; mm[vm(KP_MIX, VF_XFADE)] = 0;
+                mm[M_VOFF] = 0; vel_latch(&lv, mm, MORES, 74 << 24); const unsigned s0 = lv.vel[1];
+                mm[M_VOFF] = 20; vel_latch(&lv, mm, MORES, 74 << 24); const unsigned s1 = lv.vel[1];
+                CHECK(s0 == 65537u && s1 == 1u, "v0.34: the offset in the voice (vel mix share at velocity 74: %u with 0, %u with +20)", s0, s1);
+            }
+            {   // v0.35 (Krikor): vel mix off with vel det / mod on: its blue value grey; on: blue
+                const int on_was = mores[0][vm(KP_MIX, VF_ON)], det_was = mores[0][vm(KP_DET, VF_ON)];
+                mores[0][vm(KP_MIX, VF_ON)] = 0; mores[0][vm(KP_DET, VF_ON)] = 1; frame(); const unsigned c_off = val_c[0], c_x = val_c[1];
+                mores[0][vm(KP_MIX, VF_ON)] = 1; frame(); const unsigned c_on = val_c[0];
+                CHECK(c_off == GREY && c_x == KNOB_COLOUR[1] && c_on == KNOB_COLOUR[0], "v0.35 VEL: vel mix off (det on): the blue value grey, xfade still lit; mix on: blue");
+                mores[0][vm(KP_MIX, VF_ON)] = on_was; mores[0][vm(KP_DET, VF_ON)] = det_was; frame();
+            }
+            turn(1, -200 * 1024); turn(1, 200 * 1024); frame();
             CHECK(mores[0][vm(KP_MIX, VF_XFADE)] == 127 && mores[0][M_XFADE] == 12, "v0.23: vel xfade held at 127, keymap's xfade untouched");
             frame(); ppm("page_vel_mix_on.ppm");
-            key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1); key(CLICK_BLUE, OP1F_UP, 1); frame();
-            CHECK(kpage == KP_DET, "v0.23: next: vel det");
-            turn(2, -3 * 1024); frame(); turn(2, -200 * 1024); frame();
-            CHECK(mores[0][vm(KP_DET, VF_GREY)] == -99 && mores[0][vm(KP_DET, VF_ON)] == 0, "v0.23: vel det amount held at -99, still off (%d)", mores[0][vm(KP_DET, VF_GREY)]);
-            mores[0][vm(KP_DET, VF_GREY)] = 0;
-            key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1); key(CLICK_BLUE, OP1F_UP, 1); frame();
-            turn(2, 300 * 1024); frame();
-            CHECK(kpage == KP_MOD && mores[0][vm(KP_MOD, VF_GREY)] == 100, "v0.23: vel mod amount held at +100");
-            mores[0][vm(KP_MOD, VF_GREY)] = 0;
-            key(CLICK_BLUE, OP1F_DOWN_SHIFT, 1); key(CLICK_BLUE, OP1F_UP, 1); frame();
-            CHECK(kpage == KP_KEYS, "v0.23: after vel mod: keymap again");
+            int mx[3][2]; for (int i = 0; i < 3; ++i) { click(CLICK_BLUE); frame(); mx[i][0] = mores[0][vm(KP_MIX, VF_ON)]; mx[i][1] = mores[0][vm(KP_MIX, VF_GREY)]; }
+            CHECK(mx[0][0] == 1 && mx[0][1] == 1 && mx[1][0] == 0 && mx[2][0] == 1 && mx[2][1] == 0, "v0.33: blue clicks: MIX 2>1, off, 1>2 (%d/%d %d %d/%d)", mx[0][0], mx[0][1], mx[1][0], mx[2][0], mx[2][1]);
+            {   // a sound saved with three curves: VEL opens on vel mix's, put into det / mod; their "on" follows their amount
+                click(CLICK_GREY); frame();
+                mores[0][vm(KP_DET, VF_SPLIT)] = 10; mores[0][vm(KP_MOD, VF_XFADE)] = 3; mores[0][vm(KP_DET, VF_ON)] = 0; mores[0][vm(KP_DET, VF_GREY)] = 30; mores[0][vm(KP_MOD, VF_ON)] = 1; mores[0][vm(KP_MOD, VF_GREY)] = 0;
+                click(CLICK_GREY); frame();
+                CHECK(mores[0][vm(KP_DET, VF_SPLIT)] == mores[0][vm(KP_MIX, VF_SPLIT)] && mores[0][vm(KP_MOD, VF_XFADE)] == mores[0][vm(KP_MIX, VF_XFADE)] && mores[0][vm(KP_DET, VF_ON)] == 1 && mores[0][vm(KP_MOD, VF_ON)] == 0,
+                      "v0.33: VEL opened on a sound with three curves: det / mod take vel mix's; det on (amount 30), mod off (amount 0)"); }
+            CHECK(click(CLICK_GREY) == 1 && loop_view == VIEW_KEYMAP, "v0.33: a grey click on VEL: KEYMAP");
             for (unsigned i = 0; i < 15u; ++i) mores[0][M_VEL + i] = IL_MORE_START[M_VEL + i];
             // render: everything at the note's start, from the block's velocity
             auto vplay = [&](IlVoice* vv, double note, int vel, int blocks, unsigned begin, std::vector<int>* o) {
@@ -820,7 +958,7 @@ int main() {
             mores[0][vm(KP_MIX, VF_ON)] = 1; kv.vel[0] = 0;
             vplay(&kv, 64, 90, 1, BEG, 0);
             CHECK(lit_vel[0][0] == 91, "v0.23: the held note's velocity for the bar (%u)", (unsigned)lit_vel[0][0]);
-            loop_view = VIEW_KEYS; kpage = KP_MIX; frame(); ppm("page_vel_mix_lit.ppm");
+            loop_view = VIEW_VEL; frame(); ppm("page_vel_mix_lit.ppm");
             vplay(&kv, 64, 90, 1, OP1F_VOICE_ENDS, 0);
             CHECK(lit_vel[0][0] == 0, "v0.23: key let go: the velocity no longer marked");
             vel_reset = 1; vplay(&kv, 64, 23, 1, BEG, 0); vplay(&kv, 64, 117, 1, BEG, 0); vplay(&kv, 64, 60, 1, BEG, 0);
@@ -829,15 +967,15 @@ int main() {
             CHECK(vel_reset == 1 && vel_said_notes == vel_notes, "v0.23: the line said, the next period starts afresh");
             vplay(&kv, 64, 60, 1, OP1F_VOICE_ENDS, 0);
             // pages: det / mod with layer 2 empty show the bar; the heading
-            kpage = KP_DET; mores[0][vm(KP_DET, VF_ON)] = 1; mores[0][vm(KP_DET, VF_GREY)] = 30; mores[0][vm(KP_DET, VF_RET)] = 1; frame(); ppm("page_vel_det_on.ppm");
-            CHECK(fb[KEYS_Y + 5][KB_X + 4 + 3 * 64] == (unsigned short)KNOB_COLOUR[0], "v0.23: vel det: the split marked on the bar");
+            mores[0][vm(KP_DET, VF_ON)] = 1; mores[0][vm(KP_DET, VF_GREY)] = 30; mores[0][vm(KP_DET, VF_RET)] = 1; frame(); ppm("page_vel_det_on.ppm");
+            CHECK(fb[KEYS_Y + 5][KB_X + vx(64)] == (unsigned short)KNOB_COLOUR[0], "v0.23: vel det: the split marked on the bar (v0.30: the strip 343 px)");
             { const unsigned k2 = lay_frames[1]; lay_frames[1] = 0; frame(); ppm("page_vel_det_empty2.ppm");
-              CHECK(fb[KEYS_Y + 5][KB_X + 4 + 3 * 64] == (unsigned short)KNOB_COLOUR[0], "v0.23: vel det with layer 2 empty: the bar is shown");
-              kpage = KP_MIX; frame(); ppm("page_vel_mix_empty2.ppm"); lay_frames[1] = k2; }
-            kpage = KP_MOD; mores[0][vm(KP_MOD, VF_ON)] = 1; mores[0][vm(KP_MOD, VF_GREY)] = -60; frame(); ppm("page_vel_mod_on.ppm");
+              CHECK(fb[KEYS_Y + 5][KB_X + vx(64)] == (unsigned short)KNOB_COLOUR[0], "v0.23: vel det with layer 2 empty: the bar is shown");
+              mores[0][vm(KP_MIX, VF_ON)] = 1; frame(); ppm("page_vel_mix_empty2.ppm"); lay_frames[1] = k2; }
+            mores[0][vm(KP_MOD, VF_ON)] = 1; mores[0][vm(KP_MOD, VF_GREY)] = -60; frame(); ppm("page_vel_mod_on.ppm");
             int tabs = 0; for (int y = 144; y < 153; ++y) for (int x = 16; x < 110; ++x) tabs += fb[y][x] != 0;
             CHECK(tabs > 50, "v0.23: the pages' heading drawn (%d px)", tabs);
-            kpage = KP_KEYS; frame(); ppm("page_keys_v023.ppm");
+            loop_view = VIEW_KEYMAP; frame(); ppm("page_keys_v023.ppm");
             for (unsigned i = 0; i < 15u; ++i) mores[0][M_VEL + i] = IL_MORE_START[M_VEL + i];
             memset((void*)lit_vel, 0, sizeof lit_vel); mores[0][K] = 1; frame();
         }
@@ -848,22 +986,77 @@ int main() {
     }
     {   // v0.25: fwdbwd's turn crossfade drawn in LOOP (a tent of half the pane's height at each turn), none at fade 0
         auto count = [](unsigned short c) { int n = 0; for (int y = WAVE1_Y; y < WAVE1_Y + WAVE_H; ++y) for (int x = WAVE_X; x < WAVE_X + WAVE_W; ++x) if (fb[y][x] == c) ++n; return n; };
-        loop_view = VIEW_LOOP; fade_edit = 0;
+        loop_view = VIEW_EDIT; drop_target = 0;
         mores[0][mi(0, F_LOOP)] = 1; mores[0][mi(0, F_LSTART)] = 0; mores[0][mi(0, F_LSTART) + 1] = 200; mores[0][mi(0, F_LEND)] = 3; mores[0][mi(0, F_LEND) + 1] = 231;
         mores[0][vi(0, V_MODE)] = 2; mores[0][M_FADE] = 0; frame(); const int f0 = count((unsigned short)FADE_FILL);
         mores[0][M_FADE] = 40; frame(); const int f40 = count((unsigned short)FADE_FILL); ppm("page_loop_fwdbwd.ppm");
         int top = WAVE1_Y + WAVE_H; for (int y = WAVE1_Y; y < WAVE1_Y + WAVE_H; ++y) for (int x = WAVE_X; x < WAVE_X + WAVE_W; ++x) if (fb[y][x] == (unsigned short)FADE_FILL && y < top) top = y;
-        CHECK(f0 == 0 && f40 > 0 && top >= WAVE1_Y + WAVE_H / 2 - 3, "v0.25 LOOP: fwdbwd fade 40 %% shades its turns (%d px, highest row %d of %d..%d: half the pane), fade 0 none", f40, top, WAVE1_Y, WAVE1_Y + WAVE_H);
+        CHECK(f0 == 0 && f40 > 0 && top >= WAVE1_Y + WAVE_H / 2 - 3, "v0.25 EDIT: fwdbwd fade 40 %% shades its turns (%d px, highest row %d of %d..%d: half the pane), fade 0 none", f40, top, WAVE1_Y, WAVE1_Y + WAVE_H);
         mores[0][vi(0, V_MODE)] = 0; frame(); const int fw = count((unsigned short)FADE_FILL);
         CHECK(fw > 0, "v0.25 LOOP: the same fade in FWD still drawn as before (%d px)", fw);
         mores[0][vi(0, V_MODE)] = 2;
-        turn(1, 1024, 1); turn(1, -1024, 1); frame(1); ppm("page_loop_fwdbwd_zoom_end.ppm");
+        turn(3, 1024, 1); turn(3, -1024, 1); frame(1); ppm("page_loop_fwdbwd_zoom_end.ppm");
         CHECK(count((unsigned short)FADE_FILL) > 0 && pos_of(mores[0], 0, F_LEND) == 999u, "v0.25 LOOP zoomed at the loop end (no snap: shift): the turn's tent shown");
         IlLayer L; L.frames = lay_frames[0]; spans_of(mores[0], (u32)MORES, 0, lay_frames[0], &L); L.mode = IL_PPF; L.fade = 40;
         CHECK(il_pp_len(&L, 0) == 160u && il_pp_len(&L, 1) == 160u && il_xf_len(&L) == 0u, "v0.25: fade 40 %% of an 800-frame loop: 160 frames each side of each turn (il_pp_len %u / %u)", il_pp_len(&L, 0), il_pp_len(&L, 1));
         L.fade = 100; CHECK(il_pp_len(&L, 0) == 200u && il_pp_len(&L, 1) == 267u, "v0.25: fade 100 %%: half the loop each turn (400), held to the frames outside the loop: %u before it, %u after it", il_pp_len(&L, 0), il_pp_len(&L, 1));
-        fade_edit = 1; frame(); ppm("page_fades_fwdbwd.ppm"); fade_edit = 0;
+        loop_view = VIEW_SOUND; frame(); ppm("page_fades_fwdbwd.ppm"); loop_view = VIEW_EDIT;
         mores[0][M_FADE] = 0; mores[0][vi(0, V_MODE)] = 0; mores[0][mi(0, F_LOOP)] = 0; loop_view = VIEW_NONE; frame();
+    }
+    {   // v0.30 (Krikor): VEL L D M right of the keyboard (6x9), the velocity bar under VEL, the return dots; no "off"; DROP 6x9
+        loop_view = VIEW_NONE; for (int i = (int)M_VEL; i < (int)MORES; ++i) mores[0][i] = IL_MORE_START[i];
+        for (int k = 0; k < 8; ++k) lit_vel[0][k] = 0;
+        auto cnt = [](int x0, int y0, int w, int h, unsigned c) { int n = 0; for (int y = y0; y < y0 + h; ++y) for (int x = x0; x < x0 + w; ++x) if (fb[y][x] == (unsigned short)c) ++n; return n; };
+        const int lx = KB_X + KBW + 8, ly = KEYS_Y + 1;
+        frame(); ppm("page_v30_vel_none.ppm");
+        const int g0 = cnt(lx, ly, 20, 9, VL_OFF), w0 = cnt(lx, ly, 60, 11, WHITE), off = cnt(KB_X + 392, KEYS_Y, 30, 11, GREY);
+        CHECK(g0 > 25 && w0 == 0 && off == 0 && KBW == 343, "v0.30: no vel page on: VEL grey (%d px), nothing white (%d), no \"off\" (%d), keyboard %d px", g0, w0, off, (int)KBW);
+        mores[0][vm(KP_MIX, VF_ON)] = 1; mores[0][vm(KP_MIX, VF_RET)] = 10; frame(); ppm("page_v30_vel_mix_ret.ppm");
+        const int vw = cnt(lx, ly, 20, 9, WHITE), lc = cnt(lx + 27, ly, 6, 9, VL_C[0]), dot = cnt(lx + 34, ly, 2, 2, VL_C[0]), dg = cnt(lx + 38, ly, 6, 9, VL_OFF);
+        CHECK(vw > 25 && lc > 10 && dot == 4 && dg > 10, "v0.30: vel mix on, its return set: VEL white (%d), L lilac (%d), its dot (%d), D grey (%d)", vw, lc, dot, dg);
+        mores[0][vm(KP_MIX, VF_RET)] = 0; mores[0][vm(KP_DET, VF_ON)] = 1; mores[0][vm(KP_MOD, VF_ON)] = 1; frame();
+        const int dot0 = cnt(lx + 34, ly, 2, 2, VL_C[0]), dc = cnt(lx + 38, ly, 6, 9, VL_C[1]), mc = cnt(lx + 49, ly, 6, 9, VL_C[2]);
+        CHECK(dot0 == 0 && dc > 10 && mc > 10, "v0.30: no return: no dot (%d); D osc 2 lilac (%d), M red (%d)", dot0, dc, mc);
+        lit_vel[0][2] = 128; frame(); const int b127 = cnt(lx, KEYS_Y + 10, 20, 1, WHITE);
+        lit_vel[0][2] = 1; frame(); const int b0 = cnt(lx, KEYS_Y + 10, 20, 1, WHITE);
+        lit_vel[0][2] = 64; frame(); const int b63 = cnt(lx, KEYS_Y + 10, 20, 1, WHITE); ppm("page_v30_vel_bar.ppm");
+        lit_vel[0][2] = 0; frame(); const int bn = cnt(lx, KEYS_Y + 10, 20, 1, WHITE);
+        for (int i = (int)M_VEL; i < (int)MORES; ++i) mores[0][i] = IL_MORE_START[i];
+        lit_vel[0][2] = 128; frame(); const int bo = cnt(lx, KEYS_Y + 10, 20, 1, WHITE); lit_vel[0][2] = 0;
+        CHECK(b127 == 20 && b0 == 1 && b63 == 10 && bn == 0 && bo == 0, "v0.30: the bar under VEL: velocity 127 %d px, 0 %d, 63 %d, key let go %d, no vel page on %d", b127, b0, b63, bn, bo);
+        const unsigned keepd = drop_target;
+        if (lay_frames[1]) {                                   // DROP upright under the drop layer's 10x11 box
+            drop_target = 1; frame(); ppm("page_v30_drop2.ppm");
+            const int box = cnt(3, WAVE2_Y, 10, 11, WHITE) + cnt(3, WAVE2_Y, 10, 11, ZONE2_TEXT), up = cnt(3, WAVE2_Y + 13, 9, 27, WHITE), past = cnt(0, WAVE2_Y + 41, 16, 20, WHITE);
+            CHECK(box > 60 && up > 60 && past == 0, "v0.30: layer 2 the drop layer: its 10x11 box (%d px), DROP upright under it (%d px), nothing below (%d)", box, up, past);
+        } else CHECK(0, "v0.30: layer 2 should hold a sample here");
+        {   const unsigned keep2 = lay_frames[1]; lay_frames[1] = 0; drop_target = 1; frame(); ppm("page_v30_2drop.ppm");   // "2 DROP" left of the keyboard
+            const int box = cnt(3, KEYS_Y, 10, 11, WHITE), dr = cnt(15, KEYS_Y + 1, 27, 9, WHITE), gap = cnt(42, KEYS_Y, 2, 11, WHITE);
+            CHECK(box > 60 && dr > 60 && gap == 0, "v0.30: layer 2 empty, the drop layer: \"2\" in a 10x11 box (%d px), DROP x 15-41 (%d px), clear before the keyboard (%d)", box, dr, gap);
+            lay_frames[1] = keep2; }
+        drop_target = keepd; frame();
+    }
+    {   // v0.31 (Krikor): the modulation at 0 reads "0", AUTO PAN (v0.33: WIDTH) at 0 still "off" (v0.33: MAIN with shift)
+        loop_view = VIEW_NONE; mores[0][M_MOD] = 0; mores[0][M_PAN] = 0; frame(1);
+        const int z = val_t[0][0] == '0' && val_t[0][1] == 0, po = val_t[2][0] == 'o' && val_t[2][1] == 'f' && val_t[2][2] == 'f' && val_t[2][3] == 0; ppm("page_v31_advanced_mod0.ppm");
+        mores[0][M_MOD] = 40; frame(1); const int f = val_t[0][0] == '4' && val_t[0][1] == '0' && val_t[0][2] == 0;
+        CHECK(z && po && f, "v0.31: MAIN with shift: MOD amount at 0 reads \"%s\" (40: \"%s\"), WIDTH at 0 \"%s\"", z ? "0" : "?", f ? "40" : "?", po ? "off" : "?");
+        mores[0][M_MOD] = 0; frame();
+    }
+    {   // v0.33: on every page a red click picks the drop layer, shift + red click arms the erase; the page stays
+        int ok = 1;
+        for (int v = 0; v < (int)VIEWS; ++v) { loop_view = v; const u32 d0 = drop_target;
+            if (click(CLICK_RED) != 1 || drop_target != (d0 ^ 1u) || loop_view != v) ok = 0;
+            click(CLICK_RED); erase_armed = 0; if (click(CLICK_RED, 1) != 1 || loop_view != v) ok = 0; frame(); if (!erase_armed) ok = 0; erase_armed = 0; }
+        loop_view = VIEW_NONE; frame();
+        CHECK(ok, "v0.33: red click (drop layer) and shift + red click (erase armed) on all six pages, each page kept");
+        // every page's help line fits the band (80 characters at most), drawn in the help band only
+        int fit = 1; char seen[8][96];
+        for (int v = 0; v < (int)VIEWS; ++v) for (int sh = 0; sh < 2; ++sh) { loop_view = v; frame(sh);
+            int x0 = 480, x1 = -1; for (int y = HELP_Y; y < HELP_Y + 7; ++y) for (int x = 0; x < 480; ++x) if (fb[y][x] == (unsigned short)GREY) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+            if (x1 < 0 || x0 < 0 || x1 > 479 || (x0 == 0 && x1 == 479)) fit = 0; (void)seen; }   // v0.35: over 80 characters it is cut at both edges
+        loop_view = VIEW_NONE; frame();
+        CHECK(fit, "v0.33: each page's help line drawn inside the screen (both with and without shift)");
     }
     printf("%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);
     return fails != 0;

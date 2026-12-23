@@ -1,6 +1,117 @@
-# illusions v0.29: an Ensoniq Mirage voice as an OP-1 Field synth engine
+# illusions v0.39: an Ensoniq Mirage voice as an OP-1 Field synth engine
 
 From the Illusions plugin. Open-field level 9/10 engine, base 65 or later (more values, sample drops, `op1f_read_part`).
+
+## v0.39 (2026-12-23): a new factory preset set (Krikor). Engine and page = v0.37 (illusions.cpp unchanged)
+- The Illusions folder: empty; fmizer, ringo, siner (fm keys, ring bell, sine renamed: the same values and layers, new codes);
+  Krikor's darkcrystal, darkwoods, hardsub, kingdom, lifestrings, loadsofun (from his .aif saved on the unit, values unchanged);
+  and three new ones: subzero (sub bass, a sine four octaves up ringing it), sparks (fire and thunder by FM, percussive),
+  xcross (two 32-cycle wavetables, a cycle = 256 frames = one coarse step of LOOP END, so LOOP END changes the timbre and never
+  the pitch; option A: no LFO in the sound, the user can point the LFO at "lend 1"). Out: fade pad, ring pan, saw loop,
+  am hollow, sync lead.
+- Codes 32001-32012 (factory set, presets/factory/), layer ids 0xffc1-0xffd0. The old test codes (32704-32711) mean nothing now.
+- Layers cut of their silent tails (presets/gen_presets.py; v0.39: also fwdbwd with the loop on): 491,000 -> 450,270 frames for
+  Krikor's; the same output to the bit (12 presets x 4 pitches x 17 s with release: ../../archive/v0.39_2026-12-23/trim_proof/).
+  lifestrings layer 1's 273 silent frames inside its loop kept (cutting them would change the sound).
+- Left out of the bundled copies (a factory sound cannot hold them): hardsub's pack effect (korggu, off), the veffgranular_set member.
+- Recipe 39 (v0.38's number is taken by the abandoned sound-audio build), card rewritten. 16 layers, 494,204 B in the pack.
+Checks: glue 264/264 (+ address and undefined sanitizers), each preset given and sounding. Pack 728,064 B, sha256 f905f274...62a1,
+built in the VM against open-field 0.56 (crush hash checked; v0.37 rebuilt byte for byte first).
+
+## v0.37 (2026-12-23): drops never write over an older sound's layer (Krikor's report)
+- Krikor: older sounds of his had a layer replaced by the last cut grabbed from the tape. Found in finish_import:
+  1. a drop's file took a random 16-bit name (xxxx.ilm) and was written over any file of that name: a layer of an older sound
+     with the same id got the new drop. Now each name is looked at first (op1f_read with no room: OP1F_NO_FILE = free; up to 64
+     names), the seed also takes the clip's first codes, and if no free name is found nothing is written.
+  2. the new id was set on whatever sound was on the slot when the import ended: a sound loaded meanwhile got the drop. Now the
+     slot's two layer ids are noted when the import starts; if they differ at its end, the drop is kept as a file only and the
+     sound is left alone (its own layers reload).
+- The pack now also wants op1f_read (level 3). Recipe 37, card rewritten. Sound and page = v0.36.
+Checks: glue 260/260 (+ sanitizers; new: 3 taken names skipped, none written; a sound loaded during the import untouched; both
+fail on v0.36's illusions.cpp), test_held 0 px.
+
+## v0.36 (2026-12-23): the wavetable sounds renamed (Krikor)
+- "wt ring bell", "wt fm keys", "wt am hollow", "wt sync lead" are now ring bell, fm keys, am hollow, sync lead: the same presets,
+  their codes kept (32708-32711), so a copy already on a unit under the old name still loads them. Recipe 36 (so the base writes
+  the renamed sounds), card rewritten. Engine and page = v0.35 final.
+
+## v0.35 (2026-12-23): VEL page (Krikor)
+- blue SPLIT (click: vel mix off / 1>2 / 2>1, as before), ochre XFADE, grey OSC2 DET (was "detune"), red OSC1 MOD (was "mod amt", on
+  shift + grey); with shift:
+  blue vel mix's RETURN, ochre the fade's OFFSET from the split (new value 58 "vel offset", -64..+64, one for the three curves),
+  grey vel det's RETURN, red vel mod's RETURN. Each page keeps its own return (v0.33: one shared, on red; the render always had three).
+- vel mix's blue value reads grey while vel mix is off, even with vel det / vel mod on (kept, PROGRESS cj).
+- Sound: only the offset is new (il_vel_t at a note's start); offset 0 = v0.34. Recipe 35 (58 more values), presets regenerated, card rewritten.
+Checks: glue 257/257 (+ sanitizers; new: returns, offset, grey mix), test_held 0 px, run_keys33 0 differ (input function unchanged).
+
+## v0.34 (2026-12-23): the test sounds back, four wavetable examples (Krikor)
+- Back in the Illusions folder: sine, fade pad, ring pan, saw loop (codes 32704-32707 as before, so the copies already on a unit
+  load them again), remade against v0.33's recipe by ../../presets/make_test_presets.py (the same layers, the same values by name).
+- New, one for each modulation type, each layer a single cycle of 112 frames (C4 at 34 us) looped alone, oscillator 2 on layer 2
+  modulating oscillator 1, LAYER MIX 0: wt ring bell (organ x sine +350 cents, RING 100, decaying), wt fm keys (sine, sine +1200
+  cents, FM 30), wt am hollow (saw, sine -1200 cents, AM 100, OUTPUT +6 dB), wt sync lead (saw slave, sine master, SYNC 55, RESO 20).
+  Codes 32708-32711.
+- illusions_presets.h from presets/test (8 presets, 8 layers, 34,096 bytes); recipe 34 (so the base writes the sounds; it needs
+  20 free user sound slots), card rewritten. Engine code = v0.33h. Pack 261,828 B (v0.33h 219,900).
+Checks: glue 251/251 (+ sanitizers; new: each preset's note sounds, and with its modulation at 0 comes out otherwise), test_held 0 px.
+
+## v0.33 (2026-12-23): the menus by the one-click rule (Krikor's rework 4), the input function in Blackfin assembly
+- MAIN, played live: FREQ, RESO, OSC2 DETUNE, LAYER MIX (red); with shift: MOD amount, MOD TYPE, WIDTH (was AUTO PAN), OUTPUT.
+- shift + blue click: SAMPLING (SAMPLE RATE, set by the page with op1f_param_set; STEREO CUT; DRIVE). shift + ochre click: EDIT WS for the drop layer,
+  EDIT (START, END, LOOP START, LOOP END; markers in these knobs' colours) and SOUND (VOLUME, TUNE with shift: cents, the loop's FADE, PLAY MODE), the
+  ochre click turns them. shift + grey click: EDIT MAP, KEYMAP (ochre click: the modulation) and VEL (one page, one curve; blue click: MIX off /
+  1>2 / 2>1; DETUNE, shift MOD AMT, 0 = off). The same shift + click back to MAIN. Red click on every page: the drop layer; shift + red twice: erase.
+- SAMPLING's grey knob: the input path, mic (NE570 at unity, v0.3-v0.32's) / comp (NE570 compressor, v0.1's) / line; the red knob
+  DRIVE -12..+18 dB of input gain on every path (v0.33e/f, white under 0, red from 0; LINE past about +12 also clips at the jack node, CR9 / CR10), no compensation: LINE's 0 (+8 dB) is where a 0 dBFS clip starts to clip in the analog stages, MIC's 0 (-25.6 dB at the jack) gives LINE 0's level, COMP's (-27.5 dB) is 6 dB hotter than its match; a sound starts at 0 on LINE; one fixed gain into the A/D (a 0 dBFS drum at LINE 0 peaks at -3 dBFS) and a soft clip from -3 dBFS up to 126 codes, so nothing clips digitally
+  (tables from Illusions' float model: ../../opt/import33/). Against the float model: -31..-52 dB, no code at the rails.
+- illusions_keys.h: illusions_input by hand in Blackfin assembly, proved against il_input_c (../../opt/keys33/). Sound = v0.32's.
+- illusions_imp_bfin.h (v0.33h): the import's chain (resampler, sampling path, S/H, A/D: il_imp_feed) by hand in Blackfin assembly,
+  one loop per path, bit for bit il_imp_feed_c (../../opt/imp33asm/: gen_imp.py writes it, run_fuzz_imp.sh proves it, mutants_imp.sh
+  checks the proof). Simulator, cycles a clip sample: MIC 1,604 -> 789, COMP 1,761 -> 925, LINE 1,583 -> 749 (the busiest frame of a
+  Drop about half). Same codes as the C to the bit: no change to the sound.
+Checks: glue 230/230 (address + undefined sanitizers), test_held 0 px differ (1,315 frames). Pictures: ../../graphics/menus/v033/.
+
+## v0.32 (2026-12-22): the centre scene lower, a sun shows OUTPUT (page only)
+- The same scene with floors taken away, nothing scaled: tallest building about 58 -> 38 rows (Krikor: the proportions of
+  IllusionsDrums). Every value keeps its place; MOD has 4 rows of marks (was 7), OSC2 DETUNE its 3 steps with fewer windows.
+- The sun (IllusionsDrums'): OUTPUT, grey at 0 dB, gold to red at 24, rays growing. A note repaints only the rows it can light.
+- illusions.cpp: fs_colours + the note's rectangle; illusions_fs.h from ../../graphics/v032/src/ (make_mock8.py, gen_low_data.py; page patch:
+  patch_v032.py). Recipe 32, card: version word only. Sound = v0.31's (render output equal in 192 cases). v0.31's sources: ../../archive/v0.31_2026-12-20/.
+- Pack 212,332 B (v0.31 232,148); page while sounding 56.6k -> 43.8k cycles a frame on average (simulator). Not run on the unit yet.
+Checks: glue 212/212 (address + undefined sanitizers), test_held 0 px differ. Pictures: ../../graphics/v032/.
+
+## v0.31 (2026-12-20): the test sounds out of the pack (Krikor: factory presets next, for v1)
+- The Illusions folder of the sound list holds only "empty": the test sounds (sine, fade pad, ring pan, saw loop) and
+  their samples are no longer in the pack (illusions_presets.h from presets/gen_presets.py --set presets/factory, still
+  empty: no preset, no layer; the pack ~28 KB smaller). The preset mechanism is unchanged. Test sounds a unit already
+  holds stay in its folder; their codes now mean nothing: a sound with one gets its code set back to 0 and loads empty.
+  Delete them in disk mode (user/synth_presets/illusions/).
+- init.json back in this folder: gen_presets.py makes "empty" from it (v0.29's cleanup had moved it out).
+- glue_test: with no preset in the pack, the preset checks become one: a test sound's code (32704) set back to 0,
+  nothing given; the two-layer checks run again once the factory presets are in.
+- Advanced page (Krikor, cosmetic): the modulation at 0 reads "0", no longer "off" (AUTO PAN at 0 still reads "off").
+- Recipe 31, card rewritten with pack_build.py card (version word 31, one bundled sound). Sound = v0.30's. Pack 232,148 B
+  (v0.30 269,992; the first v0.31 build, with "off", 232,132: archive/v0.31_2026-12-20/illusions-first-build-mod-off.pack). v0.30's changed files in `_v30_backup/`.
+Checks (computer): glue 212/212 (also with -fsanitize=signed-integer-overflow,shift; new: the modulation's "0"),
+test_held 0 px differ. Picture: ../../graphics/v030/v031_advanced_mod0.png (the advanced page at 0 and 40).
+
+## v0.30 (2026-12-20): which velocity pages are on, on the main page; DROP larger (page only)
+- The mini keyboard's keys a pixel narrower (7 px a white key: 343 px); "off" at its right gone. In its place
+  "VEL L D M" (a 6x9 face): all grey with no vel page on; VEL white when one is; L (vel mix) light lilac, D (vel det)
+  oscillator 2's lilac, M (vel mod) red when their page is on; a small dot after a letter whose return time is set; a
+  white bar under VEL, the held note's velocity (0..127 over its 20 px), only while a key is down and a vel page on.
+  On the VEL/KEYS pages too (the "off" there gone as well); their velocity strip follows the keyboard (2-3 px a velocity).
+- The drop layer's number in a 10x11 box with "DROP" upright under it (6x9 capitals, white); with layer 2 empty,
+  "2 DROP" left of the keyboard in the same face. The other layer's grey number unchanged.
+- How: `ptext69()` (the face: only "12DROPVELM"), `paint_vlabel()` with an item of its own (IT_VEL: a change repaints
+  only its corner); `ptext_up()` removed (unused). Generators / pictures: `../../graphics/v030/` (patch30.py,
+  patch30b.py, resolve30.py made this illusions.cpp from v0.29's; glue30.py the checks).
+- Measured (Blackfin simulator): held, sounding 56,653 cycles avg / 228,876 most (v0.29 56,402 / 228,344); idle 6,585
+  (6,494); the three vel pages on with notes 148,762 / 410,092 (149,351 / 386,784); a vel page turned on 75k + 197k
+  (26k + 149k); a velocity shown 137k + 130k (67k + 59k); text +292 B, RAM -132 B.
+- Sound unchanged. Recipe 30, card rewritten (version word only). v0.29's changed files in `_v29_backup/`.
+Checks (computer): test_held 0 px differ (1,357 frames), the v0.30 pictures 0 px differ (217 frames), glue 224/224
+(also with -fsanitize=signed-integer-overflow,shift).
 
 ## v0.29 (2026-12-20): the centre shows the sound's values (final beta)
 The centre animation now reflects the sound's values, as set (an LFO does not touch it); it still moves only while the
@@ -170,7 +281,7 @@ Run `../Build illusions pack.command`. It needs the open-field checkout and its 
 ## Files
 - `illusions.cpp`: the card's functions
 - `illusions_dsp.h`: the render and the import
-- `illusions_fs.h` (v0.27): the centre animation's data (line art), written by `../../graphics/line/gen_line_data.py` with `mock_b5_line.py` (do not edit by hand; v0.16-v0.26: `../../graphics/freespace/gen_fs_data.py`). `illusions_skin.h` (v0.14, skin H) is no longer used or copied by the build script (kept in `_v15_backup/`).
+- `illusions_fs.h` (v0.32: written by `../../graphics/v032/src/gen_low_data.py`; before, v0.27): the centre animation's data (line art), written by `../../graphics/line/gen_line_data.py` with `mock_b5_line.py` (do not edit by hand; v0.16-v0.26: `../../graphics/freespace/gen_fs_data.py`). `illusions_skin.h` (v0.14, skin H) is no longer used or copied by the build script (kept in `_v15_backup/`).
 - `illusions_filt_bfin.h` (v0.8): the render's sample loop in Blackfin assembly, written by `../../opt/asm/gen_filt.py` (do not edit by hand)
 - `illusions_tables.h`: generated by `gen_tables.py`
 - `recipe.json`, `init.json` (the bundled sound)
