@@ -5,7 +5,16 @@ op1f_more, and its layers as <id>.ilm), so gen_presets.py takes them the way it 
 Sounds: "saw loop" (one looped saw layer, RESO 20), "ring pan" (two layers, ring 60, AUTO PAN 100), "fade pad"
 (a looped layer with a 40 % crossfade, layer 2 = layer 1 at +7 semitones fwdbwd, VOLUME 1 +6 dB, OUTPUT +6 dB).
 v0.25: "sine" (Krikor: no "t "; the three others renamed too: fade pad, ring pan, saw loop), a looped sine as t saw loop's saw, filter open, RESO 0. "fade pad" unchanged: its layer
-plays fwdbwd with fade 1 at 40 %, which v0.25's turn crossfade now uses (before v0.25 the fade did nothing in fwdbwd)."""
+plays fwdbwd with fade 1 at 40 %, which v0.25's turn crossfade now uses (before v0.25 the fade did nothing in fwdbwd).
+v0.34 (Krikor, 2026-12-23): the four test sounds back in the pack (made against v0.33's recipe: the same values by name), and four
+wavetable examples, one a modulation type: each layer a single cycle of 112 frames (C4 at 34 us) looped alone (cycle 2 of 3),
+oscillator 2 on layer 2 modulating oscillator 1, LAYER MIX 0 (oscillator 1 heard):
+v0.36 (Krikor): the four renamed without "wt " (their codes 32708-32711 kept: the same presets):
+  "ring bell"   layer 1 an organ cycle, layer 2 a sine +350 cents (an inharmonic ratio), RING 100, decaying, no sustain
+  "fm keys"     sine and sine +1200 cents (2:1), FM 30, decaying to a low sustain
+  "am hollow"   saw and sine -1200 cents, AM 100 (oscillator 2 silent), OUTPUT +6 dB (AM halves the level), slow attack, sustained
+  "sync lead"   saw (slave) and sine (master, its one-cycle loop restarts oscillator 1 each cycle), SYNC 55 (oscillator 1
+                   about +13 semitones), RESO 20"""
 import json, math, os, random, struct, sys
 
 out, recipe_path, init_path = sys.argv[1:4]
@@ -68,6 +77,18 @@ def sound(fname, name, params, vals, adsr=None):
     json.dump(s, open(os.path.join(out, "sounds", fname), "w"))
 
 
+# v0.34: the wavetable cycles, 3 cycles of 112 frames each (the loop on the second)
+CYC = 112
+def cycles(f):
+    one = [f(i / CYC) for i in range(CYC)]
+    pk = max(abs(x) for x in one)
+    return [round(128 + 100 * x / pk) for x in one] * 3
+ilm(os.path.join(out, "layers", "a101.ilm"), 34, cycles(lambda t: math.sin(2 * math.pi * t)))                      # sine
+ilm(os.path.join(out, "layers", "a102.ilm"), 34, cycles(lambda t: 2 * t - 1))                                      # saw
+ilm(os.path.join(out, "layers", "a103.ilm"), 34, cycles(lambda t: sum(a * math.sin(2 * math.pi * h * t) for h, a in
+                                                       ((1, 1.0), (2, 0.5), (3, 0.35), (4, 0.25), (6, 0.15), (8, 0.1)))))   # organ
+WT_LOOP = dict(loop_1=1, loop_2=1, **pos("lstart", 1, CYC), **pos("lend", 1, 2 * CYC - 1), **pos("lstart", 2, CYC), **pos("lend", 2, 2 * CYC - 1))
+
 L = len(saw)
 sound("saw.json", "saw loop", [60, 20, 0, 0, 95],
       values(file_1=0x1a2b, loop_1=1, **pos("lstart", 1, 112 * 8), **pos("lend", 1, 112 * 30 - 1)))
@@ -79,6 +100,18 @@ sound("pad.json", "fade pad", [55, 5, 20, 50, 95],
       adsr=[6000, 9600, 32767, 9000, 4000, 4800, 18432, 23909])
 sound("sine.json", "sine", [99, 0, 0, 0, 95],                       # v0.25: filter open, no resonance, oscillator 1 alone
       values(file_1=0x9c0d, loop_1=1, **pos("lstart", 1, 112 * 8), **pos("lend", 1, 112 * 30 - 1)))
+sound("wt_ring.json", "ring bell", [92, 0, 0, 0, 95],
+      values(file_1=0xa103, file_2=0xa101, tune_2=350, mod=100, mod_type=0, **WT_LOOP),
+      adsr=[64, 12288, 0, 8192, 4000, 4800, 18432, 23909])
+sound("wt_fm.json", "fm keys", [80, 0, 2, 0, 95],
+      values(file_1=0xa101, file_2=0xa101, tune_2=1200, mod=30, mod_type=1, **WT_LOOP),
+      adsr=[64, 8192, 9000, 9000, 4000, 4800, 18432, 23909])
+sound("wt_am.json", "am hollow", [70, 10, 3, 0, 95],
+      values(file_1=0xa102, file_2=0xa101, tune_2=-1200, mod=100, mod_type=2, output=6, **WT_LOOP),
+      adsr=[3000, 9600, 26000, 9000, 4000, 4800, 18432, 23909])
+sound("wt_sync.json", "sync lead", [75, 20, 0, 0, 95],
+      values(file_1=0xa102, file_2=0xa101, mod=55, mod_type=3, **WT_LOOP),
+      adsr=[64, 9600, 28000, 11000, 4000, 4800, 18432, 23909])
 reg = os.path.join(out, "registry.json")
 if not os.path.exists(reg):
     json.dump({"code_base": 32700, "id_base": 0xfff0, "presets": [], "files": []}, open(reg, "w"), indent=2)

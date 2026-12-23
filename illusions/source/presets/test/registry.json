@@ -29,6 +29,22 @@
     {
       "name": "saw loop",
       "code": 32707
+    },
+    {
+      "name": "am hollow",
+      "code": 32708
+    },
+    {
+      "name": "fm keys",
+      "code": 32709
+    },
+    {
+      "name": "ring bell",
+      "code": 32710
+    },
+    {
+      "name": "sync lead",
+      "code": 32711
     }
   ],
   "files": [
@@ -56,6 +72,21 @@
       "id": 65525,
       "key": "c208e000-4480-34",
       "from": "9c0d.ilm"
+    },
+    {
+      "id": 65526,
+      "key": "8c119bac-336-34",
+      "from": "a102.ilm"
+    },
+    {
+      "id": 65527,
+      "key": "22e64400-336-34",
+      "from": "a101.ilm"
+    },
+    {
+      "id": 65528,
+      "key": "fe476f00-336-34",
+      "from": "a103.ilm"
     }
   ]
 }

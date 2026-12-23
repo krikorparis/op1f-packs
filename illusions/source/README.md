@@ -1,6 +1,6 @@
 # illusions: source
 
-The source of `illusions.pack` (the synth engine `illusions`), v0.29 beta (card version 29), by krikorparis.
+The source of `illusions.pack` (the synth engine `illusions`), v0.39 beta (card version 39), by krikorparis.
 
 An Ensoniq Mirage voice for the OP-1 field, from the Illusions plugin: two layers of 8-bit samples taken through the
 Mirage's sampling path, played by its DOC (ES5503) and voice line, then the CEM3328 filter with resonance. Built with
@@ -8,17 +8,19 @@ open-field (card level 10; base 65's more values, sample drops, `op1f_read_part`
 
 | Folder | What |
 |---|---|
-| `pack/` | the pack: `illusions.cpp` (card, controls, drops, layer files, page), `illusions_dsp.h` (the sound, fixed point; its C is the reference and what the computer tests run), `illusions_filt_bfin.h` (the render's loops in Blackfin assembly, made by `opt/asm/gen_filt.py`), `illusions_tables.h` (made by `gen_tables.py`), `illusions_fs.h` (the page's centre animation, made by `graphics/gen_val_data.py`), `illusions_card.s` (made from `recipe.json` by open-field's `tools/pack_build.py card`), `empty.json` and `preset_*.json` (the bundled sounds), `illusions_presets.h` (the presets' values and samples, made by `presets/gen_presets.py`), `glue_test.cpp` (the card and page on a computer), `test_held.cpp` (the held page against the page drawn whole, with the base's paint code), `README.md` (the pack in detail, version by version) |
+| `pack/` | the pack: `illusions.cpp` (card, controls, drops, layer files, page), `illusions_dsp.h` (the sound, fixed point; its C is the reference and what the computer tests run), `illusions_filt_bfin.h` (the render's loops in Blackfin assembly, made by `opt/asm/gen_filt.py`), `illusions_imp_bfin.h` (v0.33h: the sampling path of a drop in Blackfin assembly, made by `opt/imp33asm/gen_imp.py`), `illusions_keys.h` (v0.33: the input function in Blackfin assembly), `illusions_tables.h` (made by `gen_tables.py`, which reads `opt/import33/comp33.json`), `illusions_fs.h` (the page's centre animation, made by `graphics/gen_low_data.py`), `illusions_card.s` (made from `recipe.json` by open-field's `tools/pack_build.py card`), `empty.json` and `preset_*.json` (the bundled sounds) and `illusions_presets.h` (their values and samples), made by `presets/gen_presets.py`, `glue_test.cpp` (the card and page on a computer), `test_held.cpp` (the held page against the page drawn whole, with the base's paint code), `README.md` (the pack in detail, version by version) |
 | `opt/asm/` | `gen_filt.py` (writes `pack/illusions_filt_bfin.h`: `python3 gen_filt.py out.s ../../pack/illusions_filt_bfin.h`) and its proofs against the C in the GNU Blackfin simulator: `run_fuzz8.sh`, `run_fuzz18.sh`, `run_mod_render.sh`, `run_be13.sh`, `run_xf_render.sh`; cycles: `run_micro18.sh`, `bench18.cpp`, `bench24.cpp`, `bench25.cpp` (+ results); v0.24/v0.25 proofs on a computer: `vel_bitexact24.cpp`, `pp_bitexact25.cpp`, `trim_check.cpp`; `README.md` |
-| `presets/` | `gen_presets.py` (the bundled presets from sounds saved on the unit + their layer files), `make_test_presets.py`, `test/` (the test presets' sounds, layers and registry of codes) |
+| `opt/imp33asm/` | v0.33h: `gen_imp.py` (writes `illusions_imp_bfin.h` beside the `illusions_tables.h` it reads), `run_fuzz_imp.sh` (the asm against the C in the simulator: random clips, the three paths, every DRIVE, chunks and strides), `mutants_imp.sh` (5 planted faults, each found), `README.md` (the cycles) |
+| `opt/keys33/` | v0.33: the input function's asm against its C in the simulator (`run_keys33.sh`, `mutants_keys33.sh`) |
+| `opt/import33/` | `comp33.json` (the sampling path's calibration, read by `gen_tables.py`), `bench_import.cpp` (a drop's cycles in the simulator), `cmp33g_results.txt` (the pack's import against Illusions' float model), `README.md`. The calibration and comparison tools themselves need the Illusions plugin's source and are not here. |
+| `presets/` | `gen_presets.py` (the bundled sounds from sounds saved on the unit + their layer files; `--set` a folder of sounds, layers and its registry of codes), `make_factory_presets.py` and `factory/` (v0.39: the twelve sounds of this version, `factory/sounds/*.json`, their samples `factory/layers/*.ilm` and the registry of codes; the script also takes the author's sounds out of the .aif files the unit saved, which are not here; to rebuild the pack's presets from this folder: `python3 gen_presets.py --set factory --pack ../pack`), `make_test_presets.py` and `test/` (the earlier test sounds, used up to v0.37), `README.md` |
 | `opt/` | `build_bfin_toolchain.sh` (the compiler, binutils and simulator from open-xy's Blackfin sources and patches), `start.s` (the simulator's start) |
-| `graphics/` | the centre animation: `mock_b5_line.py` (the line art: Nakagin-like capsule tower, Kyoto-ICC-like halls, six people), `make_mock.py` (writes `mock_b6_vals.py`: the same drawing in parts, "roles", plus the value details), `make_mock7.py` (writes `mock_b7_vals.py`: the v0.29 layout), `gen_val_data.py` with `base_font_5x7.json` (writes `illusions_fs.h`). Needs Python 3 with numpy and cairocffi; run here: `python3 make_mock.py && python3 make_mock7.py && python3 gen_val_data.py illusions_fs.h` (the same data byte for byte after the first line) |
-| `pictures/` | the v0.29 page as the base's paint code draws it on a computer (test_held, 2x): `page_main.png`, `page_one_layer.png`, `page_keys.png`; `page_values_high.png` (every value high) and `centre_values.gif` (the values moving one after another, a caption under the page) |
+| `graphics/` | the centre animation: `mock_b5_line.py` (the line art: Nakagin-like capsule tower, Kyoto-ICC-like halls, six people), `make_mock.py` / `make_mock7.py` (the v0.29 drawing in parts, "roles", and its layout), `make_mock8.py` (v0.32: the same scene lower, with a sun; it wrote `mock_b8_low.py`, here as written), `gen_low_data.py` with `base_font_5x7.json` (writes `illusions_fs.h`: `python3 gen_low_data.py out.h`, the same data byte for byte after the first line; needs numpy and cairocffi), `gen_val_data.py` (v0.29's) |
+| `pictures/` | the v0.35 pages as the base's paint code draws them on a computer (test_held, 2x): `pages.png` (a sheet of the menus), `page_main.png`, `page_main_shift.png`, `page_sampling.png`, `page_edit.png`, `page_sound.png`, `page_keymap.png`, `page_vel.png`, `page_vel_shift.png`; `centre_values.gif` (the centre's values one after another) |
 
-The paths inside `pack/README.md` and `opt/asm/` are those of the project it comes from: there `pack/illusions/` is this
-`pack/`. Before running the scripts in `opt/asm/`, make that path once, from this folder: `ln -s . pack/illusions`
-(checked: `run_fuzz8.sh` and `run_fuzz18.sh` pass this way). `run_be8.sh` compares with v0.7's C, which is not here.
-The simulator scripts expect the toolchain where `opt/build_bfin_toolchain.sh` puts it, `/home/claude/bfin` (set `BFIN`).
+The paths inside `pack/README.md` and the `opt/` scripts are those of the project it comes from: there `pack/illusions/` is this
+`pack/`. Before running the scripts in `opt/`, make that path once, from this folder: `ln -s . pack/illusions`.
+The simulator scripts expect the toolchain where `opt/build_bfin_toolchain.sh` puts it (set `BFIN`, or edit their first lines).
 
 ## Build
 
@@ -43,11 +45,13 @@ c++ -std=gnu++11 -O2 -DOP1F_HOST -I. -I<open-field>/module -include glue_prelude
 c++ test_held.o paint.o -o test_held && ./test_held
 ```
 
-v0.19 beta: 114 checks pass (also with `-fsanitize=signed-integer-overflow`), and the held page differs from the page
-drawn whole in 0 pixels over 1,136 frames. `glue_test` writes its page pictures (`page_*.ppm`) where it runs.
+v0.39 beta: 264 checks pass (also with `-fsanitize=address,undefined`), and the held page differs from the page drawn
+whole in 0 pixels over 1,315 frames. The asm proofs: `opt/imp33asm/run_fuzz_imp.sh` (600 cases, 0 differ), `opt/keys33/run_keys33.sh`
+(172,064 events, 0 differ). `glue_test` writes its page pictures (`page_*.ppm`) where it runs.
 
-The generated files come back the same byte for byte: `python3 gen_tables.py` (in `pack/`), `MOCK=mock_b5_line python3
-gen_line_data.py ink out.h` (in `graphics/`, needs numpy and cairocffi; the data the same, its first comment line differs), `python3 gen_filt.py out.s out.h` (in `opt/asm/`).
+The generated files come back the same byte for byte: `python3 gen_tables.py` (in `pack/`, needs numpy and scipy),
+`python3 gen_low_data.py out.h` (in `graphics/`, needs numpy and cairocffi; the data the same, its first comment line differs),
+`python3 gen_filt.py out.s out.h` (in `opt/asm/`), `python3 gen_imp.py <a folder holding illusions_tables.h>/illusions_imp_bfin.h` (in `opt/imp33asm/`), `python3 gen_presets.py --set factory --pack ../pack` (in `presets/`: `illusions_presets.h`, the `preset_*.json` and `recipe.json`'s sound list; only the header's first comment line differs, it names the set's path).
 
 ## Credits
 

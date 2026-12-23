@@ -1,0 +1,136 @@
+{
+  "code_base": 32000,
+  "id_base": 65472,
+  "presets": [
+    {
+      "name": "darkcrystal",
+      "code": 32001
+    },
+    {
+      "name": "darkwoods",
+      "code": 32002
+    },
+    {
+      "name": "fmizer",
+      "code": 32003
+    },
+    {
+      "name": "hardsub",
+      "code": 32004
+    },
+    {
+      "name": "kingdom",
+      "code": 32005
+    },
+    {
+      "name": "lifestrings",
+      "code": 32006
+    },
+    {
+      "name": "loadsofun",
+      "code": 32007
+    },
+    {
+      "name": "ringo",
+      "code": 32008
+    },
+    {
+      "name": "siner",
+      "code": 32009
+    },
+    {
+      "name": "sparks",
+      "code": 32010
+    },
+    {
+      "name": "subzero",
+      "code": 32011
+    },
+    {
+      "name": "xcross",
+      "code": 32012
+    }
+  ],
+  "files": [
+    {
+      "id": 65473,
+      "key": "26f4bec4-70678-30",
+      "from": "0308.ilm"
+    },
+    {
+      "id": 65474,
+      "key": "d6d2fa03-94658-30",
+      "from": "4925.ilm"
+    },
+    {
+      "id": 65475,
+      "key": "22e64400-336-34",
+      "from": "a101.ilm"
+    },
+    {
+      "id": 65476,
+      "key": "3ed5c435-5414-34",
+      "from": "b2b3.ilm"
+    },
+    {
+      "id": 65477,
+      "key": "853b9ef5-111897-34",
+      "from": "d754.ilm"
+    },
+    {
+      "id": 65478,
+      "key": "17199a2c-56501-34",
+      "from": "62b8.ilm"
+    },
+    {
+      "id": 65479,
+      "key": "f5e95ae9-73892-30",
+      "from": "53d0.ilm"
+    },
+    {
+      "id": 65480,
+      "key": "2cd9bd5b-20634-30",
+      "from": "cbbd.ilm"
+    },
+    {
+      "id": 65481,
+      "key": "8b7a2c92-32121-34",
+      "from": "c20e.ilm"
+    },
+    {
+      "id": 65482,
+      "key": "16758fb5-25205-34",
+      "from": "699f.ilm"
+    },
+    {
+      "id": 65483,
+      "key": "fe476f00-336-34",
+      "from": "a103.ilm"
+    },
+    {
+      "id": 65484,
+      "key": "c208e000-4480-34",
+      "from": "9c0d.ilm"
+    },
+    {
+      "id": 65485,
+      "key": "d00c86fb-22058-34",
+      "from": "f202.ilm"
+    },
+    {
+      "id": 65486,
+      "key": "26e75100-84-34",
+      "from": "f201.ilm"
+    },
+    {
+      "id": 65487,
+      "key": "d7b8fb40-8192-30",
+      "from": "f203.ilm"
+    },
+    {
+      "id": 65488,
+      "key": "2d045000-8192-30",
+      "from": "f204.ilm"
+    }
+  ]
+}

@@ -24,7 +24,7 @@ and puts the sounds into recipe.json ("sounds": empty, then the presets in the r
      it). A voice never reads past that (checked: opt/asm/trim_check.cpp, 8,000 random cases, the same output to the
      sample with the frames past it changed), so the sound is the same to the sample.
   2. the silent tail (unless --keep-tails): when END is left at the layer's end and the layer plays FWD (with or without
-     a loop), the frames after the last one more than 1 code from 128 (the 8-bit silence) are cut, 64 frames kept after
+     a loop), or fwdbwd with its loop on (v0.39: it turns at the loop end; the loop and its turn crossfade kept), the frames after the last one more than 1 code from 128 (the 8-bit silence) are cut, 64 frames kept after
      it. Only the end of the note comes earlier (in silence). Not done for BWD / fwdbwd (they start or turn at the end).
   A layer used by several presets keeps what the most demanding one needs. The registry's key stays the whole file's,
   so a layer keeps its id when the trim changes.
@@ -57,6 +57,7 @@ def keep_of(vals, idx, li, frames, codes, tails):
         if ls >= le:
             loop, ls, le = False, 0, 0
     keep = e
+    lkeep = le                                                 # v0.39: what the loop itself reads (for the fwdbwd tail)
     fade = min(max(vals[idx["fade"][li]], 0), 100)
     if loop and mode == IL_BWD and fade:                       # il_xf_len: BWD's crossfade reads past the loop end
         span = le - ls
@@ -68,12 +69,13 @@ def keep_of(vals, idx, li, frames, codes, tails):
         n = (span * fade * 21474837) >> 32                     # il_mulhi(span x fade, 2^32 / 200)
         n = min(n, frames - le if frames > le else 0)
         keep = max(keep, le + n)
+        lkeep = le + n
     peak = max(abs(c - 128) for c in codes) if codes else 0
     pk = next((i for i, c in enumerate(codes) if abs(c - 128) == peak), 0)
     keep = max(keep, pk + 1)                                   # layer_on: the modulator's gain from the peak
-    if tails and e == frames and mode == 0:
+    if tails and e == frames and (mode == 0 or (mode == 2 and loop)):   # v0.39 (Krikor): fwdbwd too when looped (it turns at the loop end)
         last = max((i for i, c in enumerate(codes) if abs(c - 128) > SILENT_CODES), default=0)
-        cut = max(last + 1 + TAIL_KEPT, le, s + 1, pk + 1)
+        cut = max(last + 1 + TAIL_KEPT, le, lkeep, s + 1, pk + 1)
         return min(cut, frames)
     return keep
 
