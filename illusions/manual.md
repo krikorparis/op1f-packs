@@ -6,71 +6,106 @@ An Ensoniq Mirage voice, from the Illusions plugin: two layers of 8-bit samples 
 
 `shift` + `T1`
 
-Pick `illusions` in the engine list, or load a sound from the Illusions folder of the sound list: `empty` (no sample yet) or a test sound (`fade pad`, `ring pan`, `saw loop`, `sine`), which comes with its own samples. `T1` shows its page.
+Pick `illusions` in the engine list, or load a sound from the Illusions folder of the sound list. `T1` shows its page.
+
+## The sounds
+
+The Illusions folder of the sound list holds:
+- `empty`: no sample, ready for a drop.
+- `darkcrystal`, `darkwoods`, `hardsub`, `kingdom`, `lifestrings`, `loadsofun`: the author's sounds.
+- `subzero`: a sine sub bass with a sine four octaves higher ring-modulating it on top (legato).
+- `sparks`: fire and thunder by FM: a low sine whose pitch a crackle on layer 2 throws about; percussive.
+- `xcross`: two wavetables of 32 cycles, gaining harmonics cycle by cycle, oscillator 2 ringing oscillator 1. Each step of LOOP END (EDIT WS) is one whole cycle: turning it changes the timbre, never the pitch. For a slow sweep point the LFO (value) at `lend 1`.
+- `fmizer`, `ringo`, `siner`: wavetable examples (FM, ring, a plain looped sine).
+A factory sound's samples are carried in the pack (nothing is written to the `illusions` folder for them); a sound saved from it plays them while the pack is installed.
 
 ## Give it a sample
 
 1. Lift a cut on the tape.
 2. Go to illusions' page (`T1`).
-3. Drop. The cut goes through the Mirage's sampling path into the drop layer; the page shows the progress.
+3. Drop. The cut goes through the Mirage's sampling path (as set on SAMPLING) into the drop layer; the page shows the progress.
 
-press `grey`: the drop layer, 1 or 2. Its number is boxed and "drop here" stands beside it.
+press `orange` (any page): the drop layer, 1 or 2. Its number is boxed with DROP under it (2 DROP left of the keyboard while layer 2 has no sample).
 
 - Layer 2 without a sample of its own plays layer 1's.
 - Lift on illusions' page copies the sound, not a cut: lift on the tape.
 - The layers' samples are kept as files in the `illusions` folder (disk mode) and come back with the sound.
 
-## The knobs
+## The main page
 
 - `blue`: FREQ, the filter's cutoff
 - `ochre`: RESO, up to just under oscillation
 - `grey`: OSC2 DETUNE, the Mirage's own: a slow beat between the two oscillators
+- `orange`: LAYER MIX (0 layer 1, 50 both, 100 layer 2)
+
+Hold `shift`:
+
+- `blue`: MOD, how much oscillator 2 modulates oscillator 1 (0: none)
+- `ochre`: MOD TYPE: ring, fm, am or sync
+- `grey`: WIDTH: each note takes the next place of the Mirage's stereo circuit (0: mono)
 - `orange`: OUTPUT, 0 to 24 dB
 
-press `orange`: the orange knob sets LAYER MIX (0 layer 1, 50 both, 100 layer 2); press again for OUTPUT.
+## The menus
 
-## With shift: the drop layer
+- `shift` + press `blue`: SAMPLING
+- `shift` + press `ochre`: EDIT WS (the drop layer's sample)
+- `shift` + press `grey`: EDIT MAP (keys and velocity)
 
-- `blue`: SAMPLE RATE in kHz, for the next drop
-- `ochre`: TUNE in semitones; `shift` + press `ochre` for cents. The cents show on the name line.
-- `grey`: VOLUME in dB, before the filter: past 0 it drives the filter
+The same again goes back to the main page. On every page, press `orange` picks the drop layer, and `shift` + press `orange` twice erases it (see below).
+
+## SAMPLING
+
+For the next drop:
+
+- `blue`: SAMPLE RATE in kHz
+- `ochre`: STEREO CUT, which side of a stereo cut comes in: l+r, l or r
+- `grey`: PATH: mic (the Mirage's MIC input, its NE570 at unity), comp (the same with the NE570 as a compressor) or line (the LINE input)
+- `orange`: DRIVE, -12 to +18 dB of input gain, white under 0, red from 0. On line, 0 is where a full-scale cut starts to clip in the Mirage's analog stages; on mic, 0 gives line's level at 0; comp's 0 is 6 dB hotter. A new sound starts on line at 0. A soft clip before the 8-bit converter keeps the sample from clipping digitally.
+
+## EDIT WS
+
+Two pages for the drop layer; press `ochre` goes from one to the other.
+
+EDIT:
+
+- `blue` START, `ochre` END, `grey` LOOP START, `orange` LOOP END
+- press `blue`: the loop on or off
+- Turned without `shift`, a loop point lands on the nearest peak or trough of the wave, where a loop joins or turns more smoothly. Hold `shift` while turning: one sample a step, with the wave zoomed (at the loop end: the loop's join), and no snapping. Turn fast for bigger steps.
+
+SOUND:
+
+- `blue`: VOLUME in dB, before the filter: past 0 it drives the filter
+- `ochre`: TUNE in semitones; with `shift`, in cents
+- `grey`: FADE, the loop's crossfade, 0 to 100 %. In fbwd it smooths each turn of the loop: at 100 % each turn takes half the loop. The crossfade reads the sample outside the loop, so a loop that starts at the very start or ends at the very end gets less there.
 - `orange`: PLAY MODE: fwd, bwd or fbwd (back and forth in the loop)
+- press `blue`: the loop on or off
 
-## Edit and loop
+## EDIT MAP
 
-`shift` + press `orange`: EDIT, then LOOP, then back. In EDIT, press `orange`: KEYS (see below).
+Two pages; press `grey` goes from one to the other.
 
-- EDIT: where each layer starts and ends. Layer 1 on `blue` and `ochre`, layer 2 on `grey` and `orange`.
-- LOOP: each layer's loop start and end, on the same knobs. press `blue` or `grey`: layer 1's or layer 2's loop on or off. Turned without `shift`, a loop point lands on the nearest peak or trough of the wave, where a loop joins or turns more smoothly.
-- In LOOP, press `orange`: `blue` and `grey` set each loop's crossfade. In fbwd it smooths each turn of the loop: at 100 % each turn takes half the loop. The crossfade reads the sample outside the loop, so a loop that starts at the very start or ends at the very end gets less there.
-- Hold `shift` while turning: one sample a step, with the wave zoomed, and no snapping. Turn fast for bigger steps.
+KEYMAP, the two layers across the keyboard (needs a sample of its own in layer 2):
 
-## Keys and velocity
+- `blue`: SPLIT; press `blue`: the keymap on or off
+- `ochre`: XFADE, an equal-power crossfade in semitones; with `shift`: its OFFSET from the split
+- `grey` and `orange`: each layer's octave (-4..+4)
+- press `ochre`: oscillator 2's modulation on, off, or following the crossfade
 
-In EDIT, press `orange`: four pages, `shift` + press `blue` for the next one; press `blue`: the page shown on or off. They can all be on together.
+VEL, one velocity curve for three things:
 
-- keys: the two layers across the keyboard. `blue` SPLIT, `ochre` XFADE (an equal-power crossfade, in semitones; `shift` + `ochre`: its OFFSET), `grey` and `orange` each layer's octave (-4..+4). press `grey`: oscillator 2's modulation on, off, or following the crossfade. Needs a sample of its own in layer 2.
-- vel mix: the layers by velocity (`blue` split, `ochre` crossfade, `grey` which layer the soft notes get). Needs a sample in layer 2.
-- vel det: velocity adds to OSC2 DETUNE (`grey`: -99..+99).
-- vel mod: velocity adds to the modulation's amount (`grey`: -100..+100).
-- On each vel page, `orange` is RETURN: off, or a time from 10 ms to 9.5 s. When the key is let go, the note glides over that time to the other layer (vel mix) or back to the knob's own value (vel det, vel mod), during the OP-1's release.
+- `blue`: SPLIT; press `blue`: vel mix off, 1>2 or 2>1 (the layers by velocity: which layer the soft notes get; needs a sample in layer 2). Its value is grey while vel mix is off.
+- `ochre`: XFADE; with `shift`: the fade's OFFSET from the split (-64..+64)
+- `grey`: OSC2 DET: velocity adds to OSC2 DETUNE (-99..+99, 0: off)
+- `orange`: OSC1 MOD: velocity adds to the modulation's amount (-100..+100, 0: off)
+- With `shift`, `blue`, `grey` and `orange` set each one's RETURN: off, or a time from 10 ms to 9.5 s. When the key is let go, the note glides over that time to the other layer (vel mix) or back to the knob's own value (osc2 det, osc1 mod), during the OP-1's release.
 
 A note takes its place on the keys and its velocity when it starts.
 
-## The advanced page
-
-`shift` + press `blue` (press `blue` to go back)
-
-- `blue`: DRIVE, 0 to 30 dB into the sampling path, for the next drop
-- `ochre`: STEREO CUT, which side of a stereo cut comes in: l+r, l or r
-- `grey`: AUTO PAN: each note takes the next place of the Mirage's stereo circuit
-- `orange`: how much oscillator 2 modulates oscillator 1 (0 off)
-
-`shift` + press `orange`: the modulation's type: ring, fm, am or sync.
+On the main page, VEL L D M right of the keyboard shows which velocity uses are on: VEL lights when any is; L (vel mix), D (osc2 det) and M (osc1 mod) take their colours when theirs is on, with a dot after a letter whose RETURN is set. While a key is down, a bar under VEL shows its velocity.
 
 ## Erase a layer
 
-`shift` + press `grey`, then again within 3 seconds. The layer forgets its sample and its settings go back to their starts. The file stays in the folder.
+`shift` + press `orange`, then again within 3 seconds. The drop layer forgets its sample and its settings go back to their starts. The file stays in the folder.
 
 ## The screen
 
@@ -78,11 +113,12 @@ Both layers' waves at their VOLUME, the loop tinted, its crossfade in light ochr
 
 The drawing also shows the sound's values:
 
+- OUTPUT: the sun, grey at 0 dB, gold to red up to 24 dB
 - FREQ: the neon sign イリュージョン on the bridge, dark when closed, bright pink when open
 - RESO: up to three waves from the antenna on the tall tower
 - OSC2 DETUNE: windows on the hall under the sign and rings on the pyramid, in oscillator 2's lilac
 - LAYER MIX: the rising capsule column is layer 1, the sinking one layer 2; the one the mix leans away from dims
-- AUTO PAN: the podium's line lights up from the middle outwards
-- the advanced page's modulation: red marks on the ribs of the hall on the right: x ring, - fm, | am, / sync
+- WIDTH: the podium's line lights up from the middle outwards
+- MOD: red marks on the ribs of the hall on the right: x ring, - fm, | am, / sync
 
 > illusions takes a good share of the unit's sound time: a long chord with many other packs playing may be too much.
