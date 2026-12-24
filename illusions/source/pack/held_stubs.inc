@@ -40,6 +40,8 @@ int op1f_sample_drop(const Op1fCard*, unsigned, unsigned p) {
     pending_ticket = ticket_next++; pending_slot = (int)p; frames_until = 3; return pending_ticket;
 }
 int op1f_write(const Op1fCard*, unsigned, const char* name, const void* d, unsigned n) { files[name].assign((const unsigned char*)d, (const unsigned char*)d + n); return (int)n; }
+int op1f_remove(const Op1fCard*, unsigned, const char* name) { return files.erase(name) ? 0 : OP1F_NO_FILE; }   // v0.40
+int op1f_list(const Op1fCard*, unsigned, char*, unsigned) { return 0; }   // v0.40: the page test lists nothing
 int op1f_read(const Op1fCard*, unsigned, const char* name, void* out, unsigned room) {   // v0.37
     auto it = files.find(name); if (it == files.end()) return OP1F_NO_FILE;
     if (it->second.size() > room) return OP1F_TOO_LARGE;

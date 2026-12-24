@@ -109,7 +109,9 @@ enum { KP_KEYS = 0, KP_MIX = 1, KP_DET = 2, KP_MOD = 3, KPAGES = 4,
 // shown white under 0, red from 0. v0.33g (Krikor): a sound starts at 0 on LINE (value 56 "path" starts at 2). An older sound's DRIVE 0..30 reads clamped (v0.33f: over 18 as +18).
 enum { M_PATH = 56, MORES_V33 = 57 };
 // v0.35 (Krikor): VEL's fade OFFSET from the split (shift + ochre), -64..+64 velocities, one for the three curves (value 58)
-enum { M_VOFF = 57, MORES = 58, VOFF_MOST = 64 };
+enum { M_VOFF = 57, MORES_V35 = 58, VOFF_MOST = 64 };
+// v0.40: each layer's file kind: 0 = an old xxxx.ilm (file value in hex, folder "illusions"), 1 = ill_NNNNN.wav (any folder)
+enum { M_KIND1 = 58, M_KIND2 = 59, MORES = 60 };
 static inline u32 vm(u32 page, u32 field) { return (u32)M_VEL + (page - 1u) * (u32)PER_VEL + field; }   // page 1..3
 static_assert((int)IL_PRESET_MORES == (int)MORES, "illusions_presets.h made from this recipe's more values");
 // v0.10 (Krikor): three PLAY MODEs, fwd / bwd / fwdbwd (sampler style: with a loop on, from start / from end, then the loop;
@@ -128,9 +130,10 @@ static inline u32 pos_of(const int* more, u32 layer, u32 field) {     // the pag
     return ((u32)il_clamp(more[mi(layer, field)], 0, 4095) << 8) + (u32)il_clamp(more[mi(layer, field) + 1u], 0, 255);
 }
 enum { KEY_LIFT = 10, KEY_DROP = 11, CLICK_BLUE = 54, CLICK_OCHRE = 55, CLICK_GREY = 56, CLICK_RED = 57, TURN_STEP = 1024 };
-// A layer's region of the working memory: a 16-byte header (the file's), then the codes. 400,000 codes at most: the
-// unit's longest clip (529,200 mono frames at 44.1 kHz, or 264,600 stereo) at the fastest rate (33.3 kHz).
-enum { HEAD = 16, CODES_MOST = 400128, REGION = 401408 };
+// A layer's region of the working memory: a 44-byte WAV header (v0.40; the region is the layer's file as it is), then the
+// codes. 400,000 codes at most: the unit's longest clip (529,200 mono frames at 44.1 kHz, or 264,600 stereo) at the
+// fastest rate (33.3 kHz). An old .ilm (16-byte header) is read 28 bytes in, so its codes land at HEAD too.
+enum { HEAD = 44, ILM_HEAD = 16, ILM_AT = HEAD - ILM_HEAD, CODES_MOST = 400128, REGION = 401408 };
 enum { BLOCK_LEVEL_9 = 52, FRAME_LEVEL_4 = 40, INPUT_LEVEL_4 = 40, SAMPLE_BYTES = 36 };
 enum { FEED_FRAME = 2048, CODES_FRAME = 1600 };          // clip samples imported a frame; codes they give at most
 
@@ -520,12 +523,13 @@ static inline int il_input_c(const Op1fInput* e) {
 // ---------------------------------------------------------------- the frame function: layers, imports, files
 static const char LOG_FILE[] = "op1f/illusions.cpp";
 enum { HAVE_NONE = 0, HAVE_OWN = 1 };                    // v0.3: no SOURCE (another sound's sample) any more
-struct Have { u32 kind, id, sound, dropped, done, valid; };           // what a layer's region holds now (sound, dropped, done: 0)
+struct Have { u32 kind, id, sound, dropped, done, valid, file; };   // v0.40: file 0 an old .ilm, 1 an ill_ .wav           // what a layer's region holds now (sound, dropped, done: 0)
 static Have have[SLOTS * LAYERS];
 enum { JOB_NONE = 0, JOB_LOAD = 1, JOB_FEED = 3 };
 static struct {
     u32 kind, slot, layer, own;                           // own: from a drop here (saved as a file, its id set)
     u32 id, off, total;                                   // load: the file's id, bytes read, its size
+    u32 file, folder, tries;                              // v0.40: the file's kind; the folder read; folders tried
     const short* src; u32 frames, stereo, pos, st, out;   // import: the clip, frames done, its rate, codes
     u32 src_stereo, fold;                                 // v0.5: the clip's channels; how a stereo clip is folded
     Have to;                                              // what the region will hold
@@ -533,7 +537,7 @@ static struct {
 static IlImp imp[2];
 static u8 codes[2][CODES_FRAME];
 static short folded[FEED_FRAME];                          // v0.5: a stereo clip's chunk as one channel
-static u32 seed = 0x2545f491u, frame_count;
+static u32 frame_count;                                   // v0.40: the drop id seed gone (numbers in drop order)
 static u32 said_memory, said_files;
 static char status[48];
 
@@ -542,6 +546,71 @@ static void hex4(char* out, u32 id) { static const char D[] = "0123456789abcdef"
 static void file_name(char* name, u32 id) { hex4(name, id); name[4] = '.'; name[5] = 'i'; name[6] = 'l'; name[7] = 'm'; name[8] = 0; }
 static void put_u32(u8* p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
 static u32 get_u32(const u8* p) { return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
+
+// ---------------------------------------------------------------- v0.40: layer files (Krikor's scheme, PLAN_v040 rounds 6-11)
+// Folders (the recipe's, all shown in disk mode): v0.41 (Krikor): 0 "illusions" (the old xxxx.ilm stay there, read only),
+// 1 "illusions_2", 2 "illusionstemp" (v0.40 had illusions_2..illusions_7 and illusionstemp as 7). Files ill_NNNNN.wav (8-bit unsigned mono WAV at 1,000,000 / sample time
+// Hz, the region's bytes as they are), numbered in drop / copy order, 1..65471 (0xffc0.. are the factory layers').
+// A new file (drop, or a copy of a loaded sound's layer) is temporary, in illusionstemp; a save of its slot moves it into
+// the first layer folder (0..1) holding fewer than 64 files under the same number; temporary files no slot uses are erased.
+// v0.41: a number is never given twice: the last one given is kept in illusionstemp/temp_list.txt; illusions_2 holds a
+// note, READ_ME_file_count.txt, with each layer folder's real count and how to see the files the disk mode does not show.
+enum { FOLDER_OLD = 0, FOLDER_NOTE = 1, FOLDER_TEMP = 2, FOLDERS = 3, LAYER_FOLDERS = 2, SHOWN_MOST = 64, ILL_MOST = 65471, TEMPS_MOST = 128,
+       NAMES_ROOM = 8192 };
+static u32 fl_count[FOLDERS], ill_max, fl_scanned, temps[TEMPS_MOST], temps_n, fl_list_dirty, fl_note, fl_note_dirty;
+static const char NOTE_NAME[] = "READ_ME_file_count.txt", LIST_NAME[] = "temp_list.txt", LAST_TAG[] = "last number given: ";
+static void ill_name(char* name, u32 n) {                 // ill_NNNNN.wav (no division on the unit)
+    static const u32 P10[5] = {10000u, 1000u, 100u, 10u, 1u};
+    name[0] = 'i'; name[1] = 'l'; name[2] = 'l'; name[3] = '_';
+    for (u32 k = 0; k < 5u; ++k) { u32 d = 0; while (n >= P10[k]) { n -= P10[k]; ++d; } name[4 + k] = (char)('0' + d); }
+    name[9] = '.'; name[10] = 'w'; name[11] = 'a'; name[12] = 'v'; name[13] = 0;
+}
+static int ill_number(const char* t) {                     // the number of an ill_NNNNN.wav name, or -1
+    if (t[0] != 'i' || t[1] != 'l' || t[2] != 'l' || t[3] != '_') return -1;
+    u32 n = 0;
+    for (u32 k = 4; k < 9u; ++k) { if (t[k] < '0' || t[k] > '9') return -1; n = n * 10u + (u32)(t[k] - '0'); }
+    if (t[9] != '.' || t[10] != 'w' || t[11] != 'a' || t[12] != 'v' || t[13] != 0 || n == 0 || n > (u32)ILL_MOST) return -1;
+    return (int)n;
+}
+static u32 wav_bytes(u32 frames) { return (u32)HEAD + frames + (frames & 1u); }   // a pad byte after an odd data chunk (RIFF)
+static void wav_head(u8* r, u32 frames, u32 st) {          // the WAV header of a layer in place, its pad byte after the codes
+    const u32 rate = il_udiv(1000000u, st), pad = frames & 1u;
+    r[0] = 'R'; r[1] = 'I'; r[2] = 'F'; r[3] = 'F'; put_u32(r + 4, 36u + frames + pad);
+    r[8] = 'W'; r[9] = 'A'; r[10] = 'V'; r[11] = 'E'; r[12] = 'f'; r[13] = 'm'; r[14] = 't'; r[15] = ' '; put_u32(r + 16, 16u);
+    r[20] = 1; r[21] = 0; r[22] = 1; r[23] = 0; put_u32(r + 24, rate); put_u32(r + 28, rate); r[32] = 1; r[33] = 0; r[34] = 8; r[35] = 0;
+    r[36] = 'd'; r[37] = 'a'; r[38] = 't'; r[39] = 'a'; put_u32(r + 40, frames);
+    if (pad) r[(u32)HEAD + frames] = 128u;
+}
+static int wav_parse(const u8* r, u32 len, u32* frames, u32* st) {   // our own WAV layout only; 1 when it is one
+    if (len < (u32)HEAD || r[0] != 'R' || r[1] != 'I' || r[2] != 'F' || r[3] != 'F' || r[8] != 'W' || r[9] != 'A' || r[10] != 'V' || r[11] != 'E') return 0;
+    if (r[12] != 'f' || r[13] != 'm' || r[14] != 't' || r[15] != ' ' || get_u32(r + 16) != 16u || r[20] != 1 || r[21] != 0 || r[22] != 1 || r[23] != 0 || r[34] != 8) return 0;
+    if (r[36] != 'd' || r[37] != 'a' || r[38] != 't' || r[39] != 'a') return 0;
+    const u32 n = get_u32(r + 40), rate = get_u32(r + 24);
+    if (n > (u32)CODES_MOST || (u32)HEAD + n > len) return 0;
+    for (u32 t = 30; t <= 99u; ++t) if (il_udiv(1000000u, t) == rate) { *frames = n; *st = t; return 1; }
+    return 0;
+}
+static int temps_has(u32 n) { for (u32 i = 0; i < temps_n; ++i) if (temps[i] == n) return 1; return 0; }
+static void temps_add(u32 n) { if (!temps_has(n) && temps_n < (u32)TEMPS_MOST) { temps[temps_n++] = n; fl_list_dirty = 1; } }
+static void temps_drop(u32 n) { for (u32 i = 0; i < temps_n; ++i) if (temps[i] == n) { temps[i] = temps[--temps_n]; fl_list_dirty = 1; return; } }
+// A number no file of any folder has: the next after the highest seen, each folder asked (op1f_read with no room answers
+// OP1F_NO_FILE for a free name). 0 when none is left.
+static u32 ill_next(void) {
+    for (u32 tries = 0; tries < 64u; ++tries) {
+        const u32 n = ill_max + 1u;
+        if (n > (u32)ILL_MOST) return 0;
+        ill_max = n;
+        char name[16]; ill_name(name, n); u8 probe[4]; u32 free = 1;
+        for (u32 f = 0; f < (u32)FOLDERS && free; ++f) if (op1f_read(&op1f_card_illusions, f, name, probe, 0) != OP1F_NO_FILE) free = 0;
+        if (free) { fl_list_dirty = 1; return n; }       // v0.41: kept in temp_list.txt, never given again
+    }
+    return 0;
+}
+static u32 layer_folder(void) {                           // the first layer folder showing fewer than 64 files, else the last
+    for (u32 f = 0; f < (u32)LAYER_FOLDERS; ++f) if (fl_count[f] < (u32)SHOWN_MOST) return f;
+    return (u32)LAYER_FOLDERS - 1u;
+}
+static u32 folder_try(u32 k) { return k == 0 ? (u32)FOLDER_TEMP : k - 1u; }   // where a .wav is looked for: temp first, then 0..1
 
 static void layer_off(u32 at) { lay_frames[at] = 0; }
 static void layer_on(u32 at, u32 frames, u32 stereo, u32 st) {
@@ -556,13 +625,15 @@ static void layer_on(u32 at, u32 frames, u32 stereo, u32 st) {
 // What a layer should hold: the file of its last drop (its id, a more value), or nothing.
 static int want_of(u32 slot, u32 layer, Have* w) {
     int id = 0;
-    w->kind = HAVE_NONE; w->id = w->sound = w->dropped = w->done = 0; w->valid = 1;
+    int kind = 0;
+    w->kind = HAVE_NONE; w->id = w->sound = w->dropped = w->done = w->file = 0; w->valid = 1;
     if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, slot, layer ? M_ID2 : M_ID1, &id) != 0) return 0;
-    if (id > 0) { w->kind = HAVE_OWN; w->id = (u32)id; }
+    if (op1f_more_get(&op1f_card_illusions, ASK_ENGINE, slot, layer ? M_KIND2 : M_KIND1, &kind) != 0) kind = 0;
+    if (id > 0) { w->kind = HAVE_OWN; w->id = (u32)id; w->file = kind ? 1u : 0u; }
     return 1;
 }
 static int same(const Have* a, const Have* b) {
-    return a->valid && a->kind == b->kind && a->id == b->id && a->sound == b->sound && a->dropped == b->dropped && a->done == b->done;
+    return a->valid && a->kind == b->kind && a->id == b->id && a->sound == b->sound && a->dropped == b->dropped && a->done == b->done && a->file == b->file;
 }
 
 // v0.37 (Krikor: old sounds found with a layer replaced by the last tape grab): the sound a drop lands in is noted by its two
@@ -593,37 +664,31 @@ static void finish_import(void) {
     const u32 at = job.slot * 2u + job.layer, ch = job.stereo + 1u;
     u8* r = region(job.slot, job.layer);
     const u32 frames = ch == 2u ? job.out >> 1 : job.out;
-    r[0] = 'I'; r[1] = 'L'; r[2] = 'M'; r[3] = '1'; put_u32(r + 4, frames); r[8] = (u8)job.stereo; r[9] = (u8)job.st; r[10] = r[11] = 0; put_u32(r + 12, 0);
+    wav_head(r, frames, job.st);                          // v0.40: the region is the layer's WAV file
     Have h; il_copy(&h, &job.to, sizeof h);
-    if (job.own) {                                        // a drop here: a new id, the layer's file, the sound told
-        // v0.37 (Krikor's report): a new id is one no file of the folder has. Before, an id was drawn at random and written
-        // over whatever file had it: a layer of an older sound replaced by the new drop. op1f_read with no room: OP1F_NO_FILE
-        // when the name is free (a file answers OP1F_TOO_LARGE or 0). The seed also takes the clip's first codes.
-        u32 id = 0; int free = 0;
-        for (u32 i = 0; i < 32u && i < job.out; ++i) seed = seed * 31u + r[(u32)HEAD + i];
-        char name[12]; u8 probe[4];
-        for (u32 tries = 0; tries < 64u && !free; ++tries) {
-            do { seed = seed * 1664525u + 1013904223u + frame_count; id = (seed >> 16) & 0xffffu; } while (id == 0 || id >= (u32)IL_PRESET_ID_LOW);   // v0.20: 0xffc0.. are the factory layers'
-            file_name(name, id);
-            const int got = op1f_read(&op1f_card_illusions, FOLDER, name, probe, 0);
-            free = got == OP1F_NO_FILE;
-            if (!free && got != OP1F_TOO_LARGE && got != 0) op1f_log(2, LOG_FILE, __LINE__, "illusions: file %s not looked at (%d): another id", name, got);
-        }
+    if (job.own) {                                        // a drop here: a new temporary file, the sound told
+        // v0.40: the next number no folder has (v0.37's rule: never a name a file has), written into illusionstemp
+        const u32 id = ill_next();
+        char name[16]; ill_name(name, id);
         const u32 cur_at = job.layer ? (u32)M_ID2 : (u32)M_ID1;
         int now_ids[2] = {-2, -2};
         op1f_more_get(&op1f_card_illusions, ASK_ENGINE, job.slot, M_ID1, &now_ids[0]); op1f_more_get(&op1f_card_illusions, ASK_ENGINE, job.slot, M_ID2, &now_ids[1]);
         const int same_sound = now_ids[0] == drop_ids[0] && now_ids[1] == drop_ids[1];
-        if (!free) {                                      // no free name found: nothing written over, the drop not kept
-            op1f_log(2, LOG_FILE, __LINE__, "illusions: no free file name for the drop into synth %u layer %u: not kept", job.slot + 1u, job.layer + 1u);
+        if (!id) {                                        // no number left: nothing written, the drop not kept
+            op1f_log(2, LOG_FILE, __LINE__, "illusions: no free file number for the drop into synth %u layer %u: not kept", job.slot + 1u, job.layer + 1u);
             h.valid = 0; quiet[job.slot] = 0;
         } else {
-            const int wrote = op1f_write(&op1f_card_illusions, FOLDER, name, r, (u32)HEAD + job.out);
-            if (wrote != (int)((u32)HEAD + job.out)) op1f_log(2, LOG_FILE, __LINE__, "illusions: layer %u of synth %u not kept as a file (%d)", job.layer + 1u, job.slot + 1u, wrote);
+            const int wrote = op1f_write(&op1f_card_illusions, FOLDER_TEMP, name, r, wav_bytes(frames));
+            if (wrote != (int)wav_bytes(frames)) {
+                op1f_log(2, LOG_FILE, __LINE__, "illusions: layer %u of synth %u not kept as a file (%d)", job.layer + 1u, job.slot + 1u, wrote);
+            } else { temps_add(id); fl_count[FOLDER_TEMP] = fl_count[FOLDER_TEMP] + 1u; }
             if (same_sound) {
                 op1f_more_set(&op1f_card_illusions, ASK_ENGINE, job.slot, cur_at, (int)id);
-                h.kind = HAVE_OWN; h.id = id; h.sound = h.dropped = h.done = 0; h.valid = 1;
+                op1f_more_set(&op1f_card_illusions, ASK_ENGINE, job.slot, job.layer ? (u32)M_KIND2 : (u32)M_KIND1, 1);
+                h.kind = HAVE_OWN; h.id = id; h.file = 1; h.sound = h.dropped = h.done = 0; h.valid = 1;
+                op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u layer %u: drop kept as illusionstemp/%s (temporary until the sound is saved), frame %u", job.slot + 1u, job.layer + 1u, name, frame_count);
             } else {                                      // another sound was loaded onto the slot during the import: left alone
-                op1f_log(2, LOG_FILE, __LINE__, "illusions: synth %u got another sound during the drop: the drop kept as %s, the sound not changed", job.slot + 1u, name);
+                op1f_log(2, LOG_FILE, __LINE__, "illusions: synth %u got another sound during the drop: the drop kept as illusionstemp/%s (no sound uses it), the sound not changed", job.slot + 1u, name);
                 h.valid = 0;
             }
             quiet[job.slot] = 0;
@@ -647,25 +712,38 @@ static const IlPresetFile* preset_file(u32 id) {
 static void step_job(void) {
     if (job.kind == JOB_LOAD) {
         u8* r = region(job.slot, job.layer);
-        char name[12]; file_name(name, job.id);
-        const u32 room = (u32)REGION - job.off, ask = room < (u32)OP1F_READ_PART_FRAME ? room : (u32)OP1F_READ_PART_FRAME;
-        const IlPresetFile* pf = preset_file(job.id);     // v0.20: a factory layer: from the pack, no file
+        const IlPresetFile* pf = preset_file(job.id);     // v0.20: a factory layer: from the pack, no file (v0.40: WAV bytes)
+        const u32 at0 = (pf || job.file) ? 0u : (u32)ILM_AT;   // v0.40: an old .ilm lands 28 bytes in (its codes at HEAD)
+        char name[16]; if (job.file) ill_name(name, job.id); else file_name(name, job.id);
+        const u32 room = (u32)REGION - at0 - job.off, ask = room < (u32)OP1F_READ_PART_FRAME ? room : (u32)OP1F_READ_PART_FRAME;
         int got;
         if (pf) { const u32 left = job.off < pf->bytes ? pf->bytes - job.off : 0u, n = left < ask ? left : ask; il_copy(r + job.off, pf->data + job.off, (n + 3u) & ~3u); got = (int)n; }   // the table padded to whole words
-        else got = op1f_read_part(&op1f_card_illusions, FOLDER, name, job.off, r + job.off, ask);
+        else {
+            got = op1f_read_part(&op1f_card_illusions, job.folder, name, job.off, r + at0 + job.off, ask);
+            while (got == OP1F_NO_FILE && job.file && job.off == 0 && job.tries + 1u < (u32)FOLDERS) {   // v0.40: the next folder
+                job.tries = job.tries + 1u; job.folder = folder_try(job.tries);
+                got = op1f_read_part(&op1f_card_illusions, job.folder, name, job.off, r + at0 + job.off, ask);
+            }
+        }
         if (got == OP1F_NOT_NOW) return;                  // the frame's allowance: next frame
-        if (got > 0) { job.off += (u32)got; if ((u32)got == ask && job.off < (u32)REGION) return; }
+        if (got > 0) { job.off += (u32)got; if ((u32)got == ask && job.off < (u32)REGION - at0) return; }
         const u32 at = job.slot * 2u + job.layer;
         il_copy(&have[at], &job.to, sizeof job.to);       // tried: not again until the wish changes
         if (got < 0) op1f_log(2, LOG_FILE, __LINE__, "illusions: layer file %s not read (%d)", name, got);
-        if (job.off >= (u32)HEAD && r[0] == 'I' && r[1] == 'L' && r[2] == 'M' && r[3] == '1') {
-            const u32 frames = get_u32(r + 4), stereo = r[8] ? 1u : 0u, st = r[9];
-            if (st >= 30u && st <= 99u && (u32)HEAD + frames * (stereo + 1u) <= job.off) {
+        u32 frames = 0, st = 0;
+        if (at0 == 0u) {
+            if (wav_parse(r, job.off, &frames, &st)) layer_on(at, frames, 0u, st);
+            else if (job.off) op1f_log(2, LOG_FILE, __LINE__, "illusions: layer file %s is not a layer WAV of illusions", name);
+        } else if (job.off >= (u32)ILM_HEAD && r[ILM_AT] == 'I' && r[ILM_AT + 1] == 'L' && r[ILM_AT + 2] == 'M' && r[ILM_AT + 3] == '1') {
+            const u8* hd = r + (u32)ILM_AT;
+            frames = get_u32(hd + 4); const u32 stereo = hd[8] ? 1u : 0u; st = hd[9];
+            if (st >= 30u && st <= 99u && frames <= (u32)CODES_MOST && (u32)ILM_HEAD + frames * (stereo + 1u) <= job.off) {
                 if (stereo) {                                 // v0.5: a stereo file of v0.3 / v0.4 played as mono, (L + R) / 2
                     u8* d = r + (u32)HEAD;
                     for (u32 i = 0; i < frames; ++i) d[i] = (u8)(((u32)d[2u * i] + (u32)d[2u * i + 1u] + 1u) >> 1);
                     op1f_log(3, LOG_FILE, __LINE__, "illusions: layer file %s is stereo: played as mono (L + R)", name);
                 }
+                wav_head(r, frames, st);                  // v0.40: the region as a WAV from here on (a copy writes it as it is)
                 layer_on(at, frames, 0u, st);
             }
         }
@@ -732,7 +810,7 @@ static void watch_drop(void) {
         return;
     }
     if (job.kind != JOB_NONE) { have[job.slot * 2u + job.layer].valid = 0; job.kind = JOB_NONE; }   // the drop goes first
-    Have to; to.kind = HAVE_OWN; to.id = 0; to.sound = to.dropped = to.done = 0; to.valid = 1;
+    Have to; to.kind = HAVE_OWN; to.id = 0; to.sound = to.dropped = to.done = 0; to.valid = 1; to.file = 1;
     start_import(slot, layer, got.data, (u32)got.answer, got.stereo, 1, &to);
 }
 
@@ -749,7 +827,8 @@ static void look_for_work(u32 riding) {
             const u32 at = slot * 2u + layer;
             if (same(&have[at], &w)) continue;
             if (w.kind == HAVE_NONE) { layer_off(at); il_copy(&have[at], &w, sizeof w); continue; }
-            job.kind = JOB_LOAD; job.slot = slot; job.layer = layer; job.id = w.id; job.off = 0; il_copy(&job.to, &w, sizeof w);
+            job.kind = JOB_LOAD; job.slot = slot; job.layer = layer; job.id = w.id; job.off = 0; job.file = w.file; job.tries = 0;
+            job.folder = w.file ? folder_try(0) : (u32)FOLDER_OLD; il_copy(&job.to, &w, sizeof w);
             layer_off(at); say("loading a layer");
             return;
         }
@@ -2221,10 +2300,12 @@ static void apply_erase(u32 where) {
     }
     erase_armed = 0;
     const u32 at = where * 2u + layer;
-    int id = 0;
+    int id = 0, kind = 0;
     op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, layer ? M_ID2 : M_ID1, &id);
+    op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, layer ? M_KIND2 : M_KIND1, &kind);
     if (job.kind != JOB_NONE && job.slot == where && job.layer == layer) { job.kind = JOB_NONE; say(""); }   // its load or import stops
     op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, layer ? M_ID2 : M_ID1, 0);
+    op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, layer ? M_KIND2 : M_KIND1, 0);   // v0.40
     // v0.5 (Krikor): everything of the layer back to its start: loop off, loop start / end, start / end, VOLUME, TUNE, MODE (v0.10: fade)
     static const int STARTS[PER_LAYER - 1] = {0, 0, 0, 4095, 255, 0, 0, 4095, 255};          // F_LOOP .. F_END + 1 (recipe's)
     for (u32 f = 0; f < (u32)F_FILE; ++f) op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, mi(layer, f), STARTS[f]);
@@ -2233,7 +2314,9 @@ static void apply_erase(u32 where) {
     op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, vi(layer, V_MODE), IL_FWD);
     op1f_more_set(&op1f_card_illusions, ASK_ENGINE, where, (u32)M_FADE + layer, 0);   // v0.10
     layer_off(at); have[at].valid = 0;
-    if (id > 0) { char name[12]; file_name(name, (u32)id); op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u layer %u erased, its values back to their starts (its file %s stays in the folder)", where + 1u, layer + 1u, name); }
+    if (id > 0) { char name[16]; if (kind) ill_name(name, (u32)id); else file_name(name, (u32)id);
+                  op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u layer %u erased, its values back to their starts (its file %s: %s)", where + 1u, layer + 1u, name,
+                           kind && temps_has((u32)id) ? "temporary, erased once no sound uses it" : "stays in its folder"); }
     else op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u layer %u erased, its values back to their starts (it had no file)", where + 1u, layer + 1u);
 }
 
@@ -2301,10 +2384,255 @@ static void apply_presets(u32 riding) {
     }
 }
 
+// ---------------------------------------------------------------- v0.40: the layer files' life (PLAN_v040 rounds 6-11, Krikor)
+// The base's keeps reports (a keeps ask, key illusions_files in synth sounds; no value of ours is ever set: option B):
+//   LOADED (a sound put on a slot: a preview in the sound list or a real load) and ENGINE (the slot moved to another
+//   engine): the slot's previous sound is gone, so the temporary files no slot uses are erased (Krikor: a preview erases
+//   them as the unit's own previews replace the slot's sound); the loaded sound's layers are copied once it stays: the
+//   sound list (screen 45, PROGRESS ec) closed with it on the slot, or a load with the list not shown.
+//   SAVED (a save of the slot; never sent with a LOADED, PROGRESS ed): the slot's temporary files move into a layer
+//   folder under the same number (the saved sound names them), then the temporary files no slot uses are erased.
+//   START / DROPPED (the start): the temporary files no slot uses are erased.
+// changed() runs on the display thread before the frame functions: it only marks; the frame does the work.
+enum { ASK_KEEPS = 3, LIST_SCREEN = 45, FILES_SETTLE = 120, SAVE_GIVE_UP = 600, ERASE_A_FRAME = 8 };
+static volatile u32 kept_told[SLOTS];                      // a bit for each OP1F_KEPT_* told, per synth slot
+static u32 fl_copy, fl_save, fl_erase, fl_start_seen, fl_ready_at, fl_save_wait[SLOTS], fl_hello;
+static char names_buf[NAMES_ROOM];
+extern "C" void illusions_changed(unsigned where, unsigned which, unsigned how) OP1F_NAMED("illusions_changed");
+extern "C" void illusions_changed(unsigned where, unsigned which, unsigned how) {
+    if (where != (unsigned)OP1F_KEEP_SYNTH || which >= (unsigned)SLOTS || how > 31u) return;
+    kept_told[which] |= 1u << how;
+}
+static void files_told(const Op1fFrame* now) {
+    const u32 riding = op1f_riding(&op1f_card_illusions, ASK_ENGINE), list = now->screen == (u32)LIST_SCREEN;
+    for (u32 s = 0; s < (u32)SLOTS; ++s) {
+        const u32 t = kept_told[s];
+        if (!t) continue;
+        kept_told[s] = 0;
+        const u32 bit = 1u << s, rides = (riding >> s) & 1u;
+        if (t & ((1u << OP1F_KEPT_START) | (1u << OP1F_KEPT_DROPPED))) { fl_start_seen = 1; fl_erase = 1; }
+        if (t & (1u << OP1F_KEPT_LOADED)) {
+            fl_erase = 1; fl_copy |= bit; fl_save &= ~bit;
+            if (!list) op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u: a sound loaded (riding illusions %s), frame %u", s + 1u, rides ? "yes" : "no", frame_count);
+        }
+        if (t & (1u << OP1F_KEPT_ENGINE)) {
+            fl_erase = 1; fl_save &= ~bit;
+            if (!list) op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u: its engine changed (riding illusions %s), frame %u", s + 1u, rides ? "yes" : "no", frame_count);
+        }
+        if (t & (1u << OP1F_KEPT_SAVED)) {
+            fl_erase = 1;
+            if (rides) { fl_save |= bit; fl_save_wait[s] = 0; }
+            op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u saved (riding illusions %s), frame %u", s + 1u, rides ? "yes" : "no", frame_count);
+        }
+    }
+}
+// Every name of a folder (op1f_list: the disk mode's filter), counted; the highest ill_ number; illusionstemp's files.
+// v0.41: ill_max is never lowered (a number once given is not given again), and the last number given is read back from
+// illusionstemp/temp_list.txt at the start.
+static int same_text(const char* a, const char* b) { while (*b) { if (*a != *b) return 0; ++a; ++b; } return *a == 0; }
+static u32 last_given(void) {                              // the number after "last number given: " in temp_list.txt, or 0
+    const int n = op1f_read(&op1f_card_illusions, FOLDER_TEMP, LIST_NAME, names_buf, (u32)NAMES_ROOM - 1u);
+    if (n <= 0) return 0;
+    names_buf[n] = 0;
+    for (int i = 0; i < n; ++i) {
+        u32 k = 0; while (LAST_TAG[k] && names_buf[i + (int)k] == LAST_TAG[k]) ++k;
+        if (LAST_TAG[k]) continue;
+        u32 v = 0, d = 0; const char* q = names_buf + i + (int)k;
+        while (*q >= '0' && *q <= '9' && d < 6u) { v = v * 10u + (u32)(*q - '0'); ++q; ++d; }
+        return d && v <= (u32)ILL_MOST ? v : 0u;
+    }
+    return 0;
+}
+static void files_scan(void) {
+    temps_n = 0; fl_note = 0;
+    u32 all = 0;
+    for (u32 f = 0; f < (u32)FOLDERS; ++f) {
+        const int n = op1f_list(&op1f_card_illusions, f, names_buf, (u32)NAMES_ROOM);
+        if (n < 0) { fl_count[f] = 0; op1f_log(2, LOG_FILE, __LINE__, "illusions: folder %u not listed (%d)", f + 1u, n); continue; }
+        fl_count[f] = (u32)n; all += (u32)n;
+        const char* p = names_buf;
+        for (int i = 0; i < n; ++i) {
+            const int k = ill_number(p);
+            if (k > 0) { if ((u32)k > ill_max) ill_max = (u32)k; if (f == (u32)FOLDER_TEMP) temps_add((u32)k); }
+            if (f == (u32)FOLDER_NOTE && same_text(p, NOTE_NAME)) fl_note = 1;
+            while (*p) ++p;
+            ++p;
+        }
+    }
+    const u32 last = last_given();
+    if (last > ill_max) ill_max = last;
+    fl_scanned = 1; fl_list_dirty = 1; fl_note_dirty = 1;    // v0.41: the list (with the last number) and the note written again
+    op1f_log(3, LOG_FILE, __LINE__, "illusions: v0.41 layer files: %u file(s) in the 3 folders (illusions %u, illusions_2 %u, illusionstemp %u: %u temporary), last number given %u (temp_list.txt says %u)",
+             all, fl_count[0], fl_count[1], fl_count[2], temps_n, ill_max, last);
+}
+static u32 slot_uses(u32 riding, u32 n) {                 // a bit for each slot riding illusions whose layer is ill_ number n
+    u32 m = 0;
+    for (u32 s = 0; s < (u32)SLOTS; ++s) {
+        if (!((riding >> s) & 1u)) continue;
+        for (u32 l = 0; l < (u32)LAYERS; ++l) {
+            int id = 0, kind = 0;
+            op1f_more_get(&op1f_card_illusions, ASK_ENGINE, s, l ? M_ID2 : M_ID1, &id);
+            op1f_more_get(&op1f_card_illusions, ASK_ENGINE, s, l ? M_KIND2 : M_KIND1, &kind);
+            if (kind && id > 0 && (u32)id == n) m |= 1u << s;
+        }
+    }
+    return m;
+}
+static void files_erase_unused(u32 riding) {
+    u32 done = 0;
+    for (u32 i = 0; i < temps_n && done < (u32)ERASE_A_FRAME; ) {
+        const u32 n = temps[i];
+        if (slot_uses(riding, n)) { ++i; continue; }
+        if (job.kind == JOB_LOAD && job.file && job.id == n) { ++i; continue; }
+        char name[16]; ill_name(name, n);
+        const int r = op1f_remove(&op1f_card_illusions, FOLDER_TEMP, name);
+        if (r == 0 || r == OP1F_NO_FILE) {
+            temps_drop(n); if (r == 0 && fl_count[FOLDER_TEMP]) fl_count[FOLDER_TEMP] = fl_count[FOLDER_TEMP] - 1u;
+            op1f_log(3, LOG_FILE, __LINE__, "illusions: illusionstemp/%s erased: no sound uses it (%s), frame %u", name, r == 0 ? "removed" : "already gone", frame_count);
+            ++done; continue;                             // temps[i] now holds another number
+        }
+        op1f_log(2, LOG_FILE, __LINE__, "illusions: illusionstemp/%s not erased (%d)", name, r);
+        ++i; ++done;
+    }
+    if (done >= (u32)ERASE_A_FRAME) fl_erase = 1;          // more next frame
+}
+// A save of slot s: its temporary files written into a layer folder (from the region, which is the file), then removed
+// from illusionstemp. 1 when done, 0 to try again (a layer still loading).
+static int files_save(u32 s) {
+    for (u32 l = 0; l < (u32)LAYERS; ++l) {
+        int id = 0, kind = 0;
+        op1f_more_get(&op1f_card_illusions, ASK_ENGINE, s, l ? M_ID2 : M_ID1, &id);
+        op1f_more_get(&op1f_card_illusions, ASK_ENGINE, s, l ? M_KIND2 : M_KIND1, &kind);
+        if (!kind || id <= 0 || !temps_has((u32)id)) continue;
+        const u32 at = s * 2u + l, n = (u32)id;
+        if (!(have[at].valid && have[at].file && have[at].id == n && lay_frames[at])) return 0;   // not in its region yet
+        const u32 f = layer_folder(), frames = lay_frames[at];
+        if (fl_count[f] >= (u32)SHOWN_MOST) op1f_log(2, LOG_FILE, __LINE__, "illusions: illusions and illusions_2 both hold 64 files or more: %s goes into illusions_2 past the 64 the disk mode shows (see illusions_2/READ_ME_file_count.txt)", "the file");
+        char name[16]; ill_name(name, n);
+        const int w = op1f_write(&op1f_card_illusions, f, name, region(s, l), wav_bytes(frames));
+        if (w != (int)wav_bytes(frames)) { op1f_log(2, LOG_FILE, __LINE__, "illusions: synth %u layer %u: %s not written into folder %u (%d): kept temporary", s + 1u, l + 1u, name, f + 1u, w); continue; }
+        fl_count[f] = fl_count[f] + 1u; fl_note_dirty = 1;
+        const int r = op1f_remove(&op1f_card_illusions, FOLDER_TEMP, name);
+        if (r == 0 && fl_count[FOLDER_TEMP]) fl_count[FOLDER_TEMP] = fl_count[FOLDER_TEMP] - 1u;
+        temps_drop(n);
+        op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u layer %u: %s kept: moved into folder %u (%u bytes; removed from illusionstemp: %d), frame %u",
+                 s + 1u, l + 1u, name, f + 1u, wav_bytes(frames), r, frame_count);
+    }
+    return 1;
+}
+// The sound loaded on slot s stays: each layer copied as a new temporary file, the slot pointed at it. 1 when done.
+static int files_copy(u32 s) {
+    int code = 0;
+    if (op1f_param_get(&op1f_card_illusions, ASK_ENGINE, s, P_PRESET, &code) == 0 && code >= (int)PRESET_CODE_LOW) return 0;   // a factory preset still being given
+    Have w[LAYERS];
+    for (u32 l = 0; l < (u32)LAYERS; ++l) {
+        if (!want_of(s, l, &w[l])) return 0;
+        const u32 at = s * 2u + l;
+        if (w[l].kind != HAVE_NONE && !same(&have[at], &w[l])) return 0;   // still loading
+    }
+    for (u32 l = 0; l < (u32)LAYERS; ++l) {
+        const u32 at = s * 2u + l;
+        if (w[l].kind == HAVE_NONE) continue;
+        char from[40];                                     // v0.41: a factory layer is named as one, not as an old .ilm
+        if (w[l].file) ill_name(from, w[l].id);
+        else if (w[l].id >= (u32)IL_PRESET_ID_LOW) { static const char F[] = "factory layer xxxx (in the pack)"; u32 i = 0; for (; F[i]; ++i) from[i] = F[i]; from[i] = 0; hex4(from + 14, w[l].id); }
+        else file_name(from, w[l].id);
+        if (!lay_frames[at]) { op1f_log(2, LOG_FILE, __LINE__, "illusions: synth %u layer %u: %s could not be loaded: not copied", s + 1u, l + 1u, from); continue; }
+        const u32 n = ill_next(), frames = lay_frames[at];
+        if (!n) { op1f_log(2, LOG_FILE, __LINE__, "illusions: no free file number: synth %u layer %u not copied", s + 1u, l + 1u); continue; }
+        char name[16]; ill_name(name, n);
+        const int wr = op1f_write(&op1f_card_illusions, FOLDER_TEMP, name, region(s, l), wav_bytes(frames));
+        if (wr != (int)wav_bytes(frames)) { op1f_log(2, LOG_FILE, __LINE__, "illusions: synth %u layer %u: copy %s not written (%d): the sound keeps %s", s + 1u, l + 1u, name, wr, from); continue; }
+        fl_count[FOLDER_TEMP] = fl_count[FOLDER_TEMP] + 1u; temps_add(n);
+        op1f_more_set(&op1f_card_illusions, ASK_ENGINE, s, l ? (u32)M_ID2 : (u32)M_ID1, (int)n);
+        op1f_more_set(&op1f_card_illusions, ASK_ENGINE, s, l ? (u32)M_KIND2 : (u32)M_KIND1, 1);
+        have[at].id = n; have[at].file = 1;              // the region already holds it: no reload
+        op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u layer %u: %s copied as illusionstemp/%s (%u bytes, temporary until the sound is saved), frame %u",
+                 s + 1u, l + 1u, from, name, wav_bytes(frames), frame_count);
+    }
+    return 1;
+}
+// illusionstemp/temp_list.txt: each temporary file and the synth slots using it (for the owner to read on the computer).
+static void files_write_list(u32 riding) {
+    static char text[TEMPS_MOST * 40 + 192];
+    u32 k = 0;
+    static const char HEADER[] = "temporary layer files of illusions: a save of a sound keeps them\n";
+    for (u32 i = 0; HEADER[i]; ++i) text[k++] = HEADER[i];
+    for (u32 i = 0; i < temps_n; ++i) {
+        char name[16]; ill_name(name, temps[i]);
+        for (u32 j = 0; name[j]; ++j) text[k++] = name[j];
+        const u32 m = slot_uses(riding, temps[i]);
+        static const char USED[] = " used by synth", NONE[] = " used by no sound (erased at the next load or save)";
+        if (m) { for (u32 j = 0; USED[j]; ++j) text[k++] = USED[j]; for (u32 sl = 0; sl < (u32)SLOTS; ++sl) if ((m >> sl) & 1u) { text[k++] = ' '; text[k++] = (char)('1' + sl); } }
+        else for (u32 j = 0; NONE[j]; ++j) text[k++] = NONE[j];
+        text[k++] = '\n';
+    }
+    for (u32 j = 0; LAST_TAG[j]; ++j) text[k++] = LAST_TAG[j];   // v0.41: the last number given (never given again)
+    { char t[16]; ill_name(t, ill_max); for (u32 j = 4; j < 9u; ++j) text[k++] = t[j]; }
+    static const char LAST_END[] = " (numbers are never given twice)\n";
+    for (u32 j = 0; LAST_END[j]; ++j) text[k++] = LAST_END[j];
+    const int w = op1f_write(&op1f_card_illusions, FOLDER_TEMP, LIST_NAME, text, k);
+    if (w != (int)k) op1f_log(2, LOG_FILE, __LINE__, "illusions: illusionstemp/temp_list.txt not written (%d)", w);
+    fl_list_dirty = 0;
+}
+// v0.41 (Krikor): illusions_2/READ_ME_file_count.txt: each layer folder's real count, and how to see the files the disk
+// mode does not show (it shows the first 64 files of a folder).
+static void put_text(char* t, u32* k, const char* s) { while (*s) t[(*k)++] = *s++; }
+static void put_dec(char* t, u32* k, u32 v) {              // no division on the unit
+    static const u32 P10[5] = {10000u, 1000u, 100u, 10u, 1u};
+    u32 started = 0;
+    for (u32 i = 0; i < 5u; ++i) { u32 d = 0; while (v >= P10[i]) { v -= P10[i]; ++d; } if (d || started || i == 4u) { t[(*k)++] = (char)('0' + d); started = 1; } }
+}
+static void files_write_note(void) {
+    static char text[2048];
+    u32 k = 0;
+    if (!fl_note) fl_count[FOLDER_NOTE] = fl_count[FOLDER_NOTE] + 1u;   // the note itself is one of illusions_2's files
+    const u32 c0 = fl_count[0], c1 = fl_count[1], h0 = c0 > (u32)SHOWN_MOST ? c0 - (u32)SHOWN_MOST : 0u, h1 = c1 > (u32)SHOWN_MOST ? c1 - (u32)SHOWN_MOST : 0u;
+    put_text(text, &k, "illusions: its layer files on this unit (this note is written again by illusions at each start, after each disk mode and after each save of a sound)\n\n");
+    put_text(text, &k, "The computer (disk mode) shows only the first 64 files of each folder.\n");
+    put_text(text, &k, "illusions   : "); put_dec(text, &k, c0); put_text(text, &k, " file(s) on the unit, "); put_dec(text, &k, h0); put_text(text, &k, " of them not shown on the computer\n");
+    put_text(text, &k, "illusions_2 : "); put_dec(text, &k, c1); put_text(text, &k, " file(s) on the unit (this note included), "); put_dec(text, &k, h1); put_text(text, &k, " of them not shown on the computer\n");
+    put_text(text, &k, "Not shown on the computer in all: "); put_dec(text, &k, h0 + h1); put_text(text, &k, "\n\n");
+    put_text(text, &k, "A saved sound's layer files go into the first of these two folders that shows fewer than 64 files. When both show 64, they go into illusions_2 past 64: kept and played by the sounds, but not shown on the computer.\n");
+    put_text(text, &k, "The temporary files (drops and loaded sounds not saved yet) are in illusionstemp, listed in its temp_list.txt.\n\n");
+    put_text(text, &k, "To see the files not shown: in disk mode, copy all the files of the folder to the computer (back up), remove them from the unit, then unmount and mount again (leave disk mode and enter it again: the unit makes its list of files when disk mode opens): the other files appear.\n");
+    put_text(text, &k, "A layer file removed from the unit is no longer played by the sounds that use it, until it is copied back.\n");
+    const int w = op1f_write(&op1f_card_illusions, FOLDER_NOTE, NOTE_NAME, text, k);
+    if (w != (int)k) { op1f_log(2, LOG_FILE, __LINE__, "illusions: illusions_2/%s not written (%d)", NOTE_NAME, w); if (!fl_note) fl_count[FOLDER_NOTE] = fl_count[FOLDER_NOTE] - 1u; }
+    else { fl_note = 1; op1f_log(3, LOG_FILE, __LINE__, "illusions: illusions_2/%s written: illusions %u file(s), illusions_2 %u, %u not shown on the computer", NOTE_NAME, c0, fl_count[1], h0 + h1); }
+    fl_note_dirty = 0;
+}
+static void files_frame(const Op1fFrame* now) {
+    if (!fl_scanned) { files_scan(); fl_erase = 1; if (!fl_ready_at) fl_ready_at = frame_count; }
+    if (!fl_hello) { fl_hello = 1; op1f_log(3, LOG_FILE, __LINE__, "illusions: v0.41: layer files as ill_ WAV, temporary in illusionstemp until saved, kept in illusions / illusions_2"); }
+    const u32 riding = op1f_riding(&op1f_card_illusions, ASK_ENGINE);
+    if (!fl_start_seen && frame_count - fl_ready_at < (u32)FILES_SETTLE * 5u) return;   // the slots' sounds back from the start first
+    if (job.kind != JOB_NONE || drop_ticket) return;      // a load or a drop under way: its region is not settled
+    for (u32 s = 0; s < (u32)SLOTS; ++s) {                 // saves first (their files leave illusionstemp)
+        if (!((fl_save >> s) & 1u)) continue;
+        if (!((riding >> s) & 1u)) { fl_save &= ~(1u << s); continue; }
+        if (files_save(s)) fl_save &= ~(1u << s);
+        else if (++fl_save_wait[s] > (u32)SAVE_GIVE_UP) { fl_save &= ~(1u << s); op1f_log(2, LOG_FILE, __LINE__, "illusions: synth %u: its save's files not moved (layers not in place): kept temporary", s + 1u); }
+        else return;
+    }
+    if (now->screen != (u32)LIST_SCREEN) {                // copies only for a sound that stays (the list closed)
+        for (u32 s = 0; s < (u32)SLOTS; ++s) {
+            if (!((fl_copy >> s) & 1u)) continue;
+            if (!((riding >> s) & 1u)) { fl_copy &= ~(1u << s); continue; }
+            if (files_copy(s)) fl_copy &= ~(1u << s);
+            return;                                        // one slot a frame
+        }
+    }
+    if (fl_erase) { fl_erase = 0; files_erase_unused(riding); }
+    if (fl_list_dirty && !fl_erase) files_write_list(riding);
+    else if (fl_note_dirty && !fl_erase) files_write_note();   // v0.41: one small write a frame
+}
+
 extern "C" void illusions_frame(const Op1fFrame* now) OP1F_NAMED("illusions_frame");
 extern "C" void illusions_frame(const Op1fFrame* now) {
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
     ++frame_count;
+    files_told(now);                                       // v0.40: the base's keeps reports (loads, saves, engines, the start)
     if (!page.stood) {
         if (op1f_page_stand_in(&op1f_card_illusions, ASK_ENGINE, 0)) page.stood = 1;
         else if (!page.refusal_said) { page.refusal_said = 1; op1f_log(2, LOG_FILE, __LINE__, "illusions: the base did not take its page"); }
@@ -2321,8 +2649,9 @@ extern "C" void illusions_frame(const Op1fFrame* now) {
         watch_drop();
         step_job();
         look_for_work(op1f_riding(&op1f_card_illusions, ASK_ENGINE));
+        files_frame(now);                                  // v0.40: copies, saves, erases of the layer files
     } else if (now->disk && !said_files) { said_files = 1; say("disk mode: layers wait"); }
-    if (now->disk == 0 && said_files) { said_files = 0; if (job.kind == JOB_NONE) say(""); }
+    if (now->disk == 0 && said_files) { said_files = 0; fl_scanned = 0; if (job.kind == JOB_NONE) say(""); }   // v0.40: the folders read again after disk mode
     if (where < (u32)SLOTS) {                                // v0.33: MAIN's shift knobs, the area shown, the erase (any page)
         apply_main_shift(where);
         if (loop_view) apply_views(where); else ui_seen_view = VIEW_NONE;

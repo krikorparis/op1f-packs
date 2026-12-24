@@ -31,7 +31,7 @@ op1f_card_illusions_more:
 .global op1f_card_illusions
 .type op1f_card_illusions, STT_OBJECT
 op1f_card_illusions:
-    .long 0x44524143, 64, 10, 39
+    .long 0x44524143, 64, 10, 41
     .ascii "illusions"
     .fill 7, 1, 0
     .long illusions_frame
@@ -39,9 +39,9 @@ op1f_card_illusions:
     .long 0
     .long illusions_input
     .long op1f_card_illusions_folders
-    .long 1
-    .long op1f_card_illusions_asks
     .long 3
+    .long op1f_card_illusions_asks
+    .long 4
 .size op1f_card_illusions, .-op1f_card_illusions
 .global op1f_card_illusions_folders
 .type op1f_card_illusions_folders, STT_OBJECT
@@ -51,6 +51,16 @@ op1f_card_illusions_folders:
     .ascii "illusions"
     .fill 7, 1, 0
     .long 1
+    .ascii "illusions_2"
+    .fill 5, 1, 0
+    .ascii "illusions_2"
+    .fill 5, 1, 0
+    .long 1
+    .ascii "illusionstemp"
+    .fill 3, 1, 0
+    .ascii "illusionstemp"
+    .fill 3, 1, 0
+    .long 1
 .size op1f_card_illusions_folders, .-op1f_card_illusions_folders
 .global op1f_card_illusions_asks
 .type op1f_card_illusions_asks, STT_OBJECT
@@ -58,6 +68,7 @@ op1f_card_illusions_asks:
     .long 8, 292, op1f_card_illusions_ask_0
     .long 4, 36, op1f_card_illusions_ask_1
     .long 2, 32, op1f_card_illusions_ask_2
+    .long 6, 324, op1f_card_illusions_ask_3
 .size op1f_card_illusions_asks, .-op1f_card_illusions_asks
 .global op1f_card_illusions_ask_0
 .type op1f_card_illusions_ask_0, STT_OBJECT
@@ -106,7 +117,7 @@ op1f_card_illusions_ask_0:
     .fill 56, 1, 0
     .long 13
     .long op1f_card_illusions_ask_0_sounds
-    .long 58
+    .long 60
     .long op1f_card_illusions_ask_0_more
 .size op1f_card_illusions_ask_0, .-op1f_card_illusions_ask_0
 .global op1f_card_illusions_ask_0_more
@@ -402,6 +413,16 @@ op1f_card_illusions_ask_0_more:
     .long -64
     .long 64
     .long 0
+    .ascii "file kind 1"
+    .fill 5, 1, 0
+    .long 0
+    .long 1
+    .long 0
+    .ascii "file kind 2"
+    .fill 5, 1, 0
+    .long 0
+    .long 1
+    .long 0
 .size op1f_card_illusions_ask_0_more, .-op1f_card_illusions_ask_0_more
 .global op1f_card_illusions_ask_0_sounds
 .type op1f_card_illusions_ask_0_sounds, STT_OBJECT
@@ -603,3 +624,18 @@ op1f_card_illusions_ask_2:
     .long 0
     .long illusions_note
 .size op1f_card_illusions_ask_2, .-op1f_card_illusions_ask_2
+.global op1f_card_illusions_ask_3
+.type op1f_card_illusions_ask_3, STT_OBJECT
+op1f_card_illusions_ask_3:
+    .long 324
+    .ascii "illusions"
+    .fill 7, 1, 0
+    .long 0
+    .long 0
+    .long illusions_changed
+    .long 1
+    .ascii "illusions_files"
+    .fill 17, 1, 0
+    .long 1
+    .fill 252, 1, 0
+.size op1f_card_illusions_ask_3, .-op1f_card_illusions_ask_3

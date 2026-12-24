@@ -1,6 +1,66 @@
-# illusions v0.39: an Ensoniq Mirage voice as an OP-1 Field synth engine
+# illusions v0.41: an Ensoniq Mirage voice as an OP-1 Field synth engine
 
 From the Illusions plugin. Open-field level 9/10 engine, base 65 or later (more values, sample drops, `op1f_read_part`).
+
+## v0.41 (2026-12-24): two layer folders, a count note, numbers never given twice (Krikor, PLAN_v040 round 12)
+- Folders (Krikor): 3 in the card, all shown: 0 illusions, 1 illusions_2, 2 illusionstemp (v0.40's illusions_3..illusions_7
+  left out: empty on his unit; their directories stay on the disk, he deletes them). A saved sound's files go into the first
+  of illusions / illusions_2 showing fewer than 64 files (counted at the start and after each disk mode: as v0.40), and when
+  both show 64 into illusions_2 past 64, with a log line. Loads look in illusionstemp, illusions, illusions_2. Sounds keep
+  no folder (file id + kind only), so v0.40's saved sounds (ill_00001..09 in illusions_2) load as before.
+- illusions_2/READ_ME_file_count.txt (Krikor's Q3): each layer folder's real count, how many the computer does not show,
+  and his steps to see them (back up, remove from the unit, unmount and mount again); Claude added: "leave disk mode and enter
+  it again: the unit makes its list of files when disk mode opens" (base.md "Static snapshot") and "a layer file removed from
+  the unit is no longer played by the sounds that use it, until it is copied back". Written again at each start, after each
+  disk mode and after a save that moves files (one small write, not on the audio thread). It is one of illusions_2's files.
+- A file number is never given twice (Krikor's Q4): illusionstemp/temp_list.txt gets a line "last number given: NNNNN",
+  read back at the start; the number in memory is never lowered (v0.40 restarted after the highest file on the disk, so the
+  numbers of erased temporary files came again). temp_list.txt deleted on the computer: numbering goes on after the highest
+  file on the disk. Numbers end at 65471 (the sound's value is 0..65535; 0xffc0 and up are the factory layers').
+- Log: a factory layer copied is named "factory layer ffc1 (in the pack)" (v0.40 wrote "ffc1.ilm").
+- Recipe version 41 (about: a v0.41 sentence), card rewritten (folder count and entries, version word). Sound, render,
+  import and their CPU unchanged.
+Checks: VM ~/of40 (open-field 0.58 zip + open-xy + BLACKFIN/tc): crush hash ok, v0.40 rebuilt byte for byte first (358a443b...).
+glue 265 ok + address/undefined sanitizers; files_test 42/42 (+ sanitizers; new: both folders full -> illusions_2 past 64 with
+its log line, three folders, the highest number erased then a restart: not given again, temp_list.txt gone: after the disk's
+highest, the note's counts = the folders' real ones, the note deleted on the computer: written again, the factory log line);
+test_held 0 px (1,315 frames); dsp_test_v4 ok; Blackfin -Wall -Werror clean; same wants as v0.40.
+Pack 746,816 B (v0.40 742,780: +4,036, the note's text buffer and code; Claude had said "a little smaller": wrong),
+sha256 7aebe8b087f345f2817e09d8e0d0a0229db83289d59504dae310e2ad0416adf9, version 41. Not tested on the unit.
+
+## v0.40 (2026-12-24): layer files as WAV, temporary copies, sorted out at each save (Krikor: "build it")
+
+Plan: docs/PLAN_v040_layer_files.md rounds 1-11 (round 11 OK'd by Krikor; ENGINE = like a load). Facts: PROGRESS (ec)-(ed).
+Official open-field 0.58 base only; no base.pack / firmware change.
+
+What changed (illusions.cpp, recipe.json, tools):
+- Recipe version 40; 8 folders, all shown: illusions (as before), illusions_2..illusions_7, illusionstemp; 2 more values
+  "file kind 1/2" (0 old xxxx.ilm, 1 ill_NNNNN.wav), 60 in all; the keeps ask of v0.40a (no value of ours kept: option B).
+- A layer's region = its WAV file (HEAD 16 -> 44). Old .ilm read 28 bytes in (codes at HEAD), header rewritten as WAV.
+  Codes unchanged: the sound is v0.39's.
+- Drop -> illusionstemp/ill_N.wav (N = highest number in any folder + 1, never a name a file has), kind 1, temporary.
+- LOADED / ENGINE on a slot -> temporary files no riding slot uses erased (op1f_remove).
+- Sound stays (screen != 45, the sound list, and no factory code pending) -> each layer copied from its region as a new
+  illusionstemp/ill_N.wav; the slot's file / kind set; no reload.
+- SAVED of a slot riding illusions -> its temporary files written into the first of folders 1..7 showing < 64 files
+  (illusions_7 past 64 if all full, with a log line), removed from illusionstemp; then unused temporaries erased.
+- START / DROPPED / disk mode closed -> folders listed again, unused temporaries erased. Nothing done while disk mode is open.
+- illusionstemp/temp_list.txt: each temporary file and the slots using it (written for reading on the computer; the logic
+  itself uses the folder's own listing).
+- Erase (shift + red twice) also sets the kind to 0; its temporary file goes at the next load / save / start.
+- Factory layers: presets/factory/layers/*.wav (old .ilm moved to archive/cleanup_v040_layers/); gen_presets.py reads WAV
+  (layerfile.py) and writes WAV bytes into illusions_presets.h; registry ids unchanged; codes identical to v0.39's (checked).
+
+Checks (VM ~/of40: open-field 0.58 zip + open-xy + BLACKFIN/tc; crush hash ok; v0.39 and v0.40a rebuilt byte for byte first)
+- glue_test all passed (265 ok) + address/undefined sanitizers; files_test.cpp 28/28 (+ sanitizers): drop -> temp, save ->
+  illusions_2 when illusions shows 64, restart reload, preview erases the slot's unsaved drop, nothing copied while the
+  list is shown, copies on close (old .ilm -> WAV of its codes; factory -> the pack's WAV to the byte), originals untouched,
+  load on slot 1 keeps slot 2's drop, ENGINE erases, save of a non-illusions slot moves nothing, disk mode waits and the
+  folders are read again, illusions_2 full -> illusions_3, numbers taken elsewhere skipped, start erases unused.
+- test_held 0 px differ (1,315 frames); dsp_test_v4 ok; bfin -Wall -Werror clean; no ___ wants (new: op1f_list, op1f_remove).
+- Pack 742,780 B (v0.39 728,064), sha256 358a443b68809128c137b4fe2ed097fb30f43ed1dce562385e6c2978f9906d8b, version 40.
+Not done: the unit test; the time of a 200 KB write on the unit (only the base's "frame call ... most" line shows it);
+simulator cycles (render code unchanged).
 
 ## v0.39 (2026-12-23): a new factory preset set (Krikor). Engine and page = v0.37 (illusions.cpp unchanged)
 - The Illusions folder: empty; fmizer, ringo, siner (fm keys, ring bell, sine renamed: the same values and layers, new codes);

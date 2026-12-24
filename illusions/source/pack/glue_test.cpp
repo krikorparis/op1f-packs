@@ -26,7 +26,12 @@
 // ---- stand-ins for the base
 static int params[8][8], mores[8][MORES];   // v0.21: 41
 static int heard_shift;                                   // v0.10: what an LFO adds to the values render hears
-static std::map<std::string, std::vector<unsigned char>> files;
+static std::map<std::string, std::vector<unsigned char>> files;   // v0.40: keyed "<folder>/<name>"
+static std::string fk(unsigned folder, const char* name) { return std::to_string(folder) + "/" + name; }
+static bool has_file(const std::string& name) { for (unsigned f = 0; f < 8; ++f) if (files.count(fk(f, name.c_str()))) return true; return false; }
+static std::string where_file(const std::string& name) { for (unsigned f = 0; f < 8; ++f) if (files.count(fk(f, name.c_str()))) return fk(f, name.c_str()); return ""; }
+static int list_fails, remove_count;
+static unsigned test_screen = 77, test_disk;          // v0.40
 static std::vector<short> buf[8]; static unsigned buf_stereo[8], buf_dropped[8], buf_done[8];
 static std::vector<short> lifted; static unsigned lifted_stereo;
 static int pending_ticket = 0, ticket_next = 1, pending_slot = -1, frames_until = 0, unit_stalls = 0;
@@ -37,7 +42,8 @@ static int read_budget;
 extern "C" {
 const Op1fCard op1f_card_illusions = {};
 const unsigned op1f_sample_1 = 1, op1f_more_1 = 1, op1f_read_part_1 = 1;
-void op1f_log(int, const char*, int, const char* f, ...) { va_list a; va_start(a, f); printf("  log: "); vprintf(f, a); printf("\n"); va_end(a); }
+static std::string log_text;                              // v0.41: every log line kept, for the checks
+void op1f_log(int, const char*, int, const char* f, ...) { char t[1024]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); printf("  log: %s\n", t); log_text += t; log_text += "\n"; }
 void* op1f_memory(const Op1fCard*, unsigned ask) { return ask == 1 ? (void*)(((size_t)memory_block.data() + 31) & ~(size_t)31) : 0; }
 int op1f_page_stand_in(const Op1fCard*, unsigned, void*) { return 1; }
 unsigned op1f_riding(const Op1fCard*, unsigned) { return riding; }
@@ -56,16 +62,23 @@ int op1f_sample_drop(const Op1fCard*, unsigned, unsigned p) {
     if (lifted.empty()) return OP1F_EMPTY;
     pending_ticket = ticket_next++; pending_slot = (int)p; frames_until = 3; return pending_ticket;
 }
-int op1f_write(const Op1fCard*, unsigned, const char* name, const void* d, unsigned n) { files[name].assign((const unsigned char*)d, (const unsigned char*)d + n); return (int)n; }
+int op1f_write(const Op1fCard*, unsigned f, const char* name, const void* d, unsigned n) { files[fk(f, name)].assign((const unsigned char*)d, (const unsigned char*)d + n); return (int)n; }
+int op1f_remove(const Op1fCard*, unsigned f, const char* name) { ++remove_count; return files.erase(fk(f, name)) ? 0 : OP1F_NO_FILE; }   // v0.40
+int op1f_list(const Op1fCard*, unsigned f, char* names, unsigned room) {   // v0.40: the folder's names, each with its zero
+    if (list_fails) return OP1F_NOT_NOW;
+    const std::string pre = std::to_string(f) + "/"; unsigned at = 0; int n = 0;
+    for (auto& kv : files) if (kv.first.compare(0, pre.size(), pre) == 0) { const std::string nm = kv.first.substr(pre.size()); if (at + nm.size() + 1 > room) break; memcpy(names + at, nm.c_str(), nm.size() + 1); at += (unsigned)nm.size() + 1; ++n; }
+    return n;
+}
 static int probe_taken; static std::vector<std::string> probe_names;   // v0.37: names the test says are taken
-int op1f_read(const Op1fCard*, unsigned, const char* name, void* out, unsigned room) {   // v0.37
+int op1f_read(const Op1fCard*, unsigned f, const char* name, void* out, unsigned room) {   // v0.37
     if (probe_taken > 0) { --probe_taken; probe_names.push_back(name); return OP1F_TOO_LARGE; }
-    auto it = files.find(name); if (it == files.end()) return OP1F_NO_FILE;
+    auto it = files.find(fk(f, name)); if (it == files.end()) return OP1F_NO_FILE;
     if (it->second.size() > room) return OP1F_TOO_LARGE;
     memcpy(out, it->second.data(), it->second.size()); return (int)it->second.size();
 }
-int op1f_read_part(const Op1fCard*, unsigned, const char* name, unsigned off, void* out, unsigned n) {
-    auto it = files.find(name); if (it == files.end()) return OP1F_NO_FILE;
+int op1f_read_part(const Op1fCard*, unsigned f, const char* name, unsigned off, void* out, unsigned n) {
+    auto it = files.find(fk(f, name)); if (it == files.end()) return OP1F_NO_FILE;
     if ((int)n > read_budget) return OP1F_NOT_NOW;
     read_budget -= (int)n;
     if (off >= it->second.size()) return 0;
@@ -87,6 +100,7 @@ static void frame(int shift = 0) {
     read_budget = 256 << 10;
     memset(fb, 0, sizeof fb);
     Op1fFrame f = {}; f.bytes = 40; f.page = &op1f_card_illusions; f.canvas = (void*)1; f.shift = (unsigned)shift;
+    f.screen = test_screen; f.disk = test_disk;        // v0.40: the sound list (45) and disk mode for files_test
     illusions_frame(&f);
 }
 static int key(unsigned k, unsigned what, int shift = 0) { Op1fInput e = {}; e.bytes = 40; e.what = what; e.key = k; e.mine = 1; e.shift = (unsigned)shift; e.thread = OP1F_KEY_THREAD; return illusions_input(&e); }
@@ -131,29 +145,32 @@ int main() {
     int n = 0; while ((job.kind != JOB_NONE || drop_ticket) && n < 2000) { frame(); ++n; }
     CHECK(lay_frames[0] > 0 && mores[0][M_ID1] != 0, "layer 1 imported in %d frames: %u frames at %u us, id %04x", n, (unsigned)lay_frames[0], (unsigned)lay_st[0], mores[0][M_ID1]);
     CHECK(lay_frames[0] == 29412 || lay_frames[0] == 29413, "1 s at 34 us gives 29,412 codes (got %u)", (unsigned)lay_frames[0]);
-    char name[12]; file_name(name, (u32)mores[0][M_ID1]);
-    CHECK(files.count(name) && files[name].size() == 16 + lay_frames[0], "its file %s holds the header and the codes", name);
+    char name[16]; ill_name(name, (u32)mores[0][M_ID1]);
+    CHECK(files.count(fk(FOLDER_TEMP, name)) && files[fk(FOLDER_TEMP, name)].size() == wav_bytes(lay_frames[0]) && mores[0][M_KIND1] == 1 && temps_has((u32)mores[0][M_ID1]),
+          "v0.40: its file illusionstemp/%s is a WAV of the codes (%u bytes), kind 1, temporary", name, (unsigned)files[fk(FOLDER_TEMP, name)].size());
+    { u32 fr = 0, st = 0; CHECK(wav_parse(files[fk(FOLDER_TEMP, name)].data(), (u32)files[fk(FOLDER_TEMP, name)].size(), &fr, &st) && fr == lay_frames[0] && st == 34
+          && memcmp(files[fk(FOLDER_TEMP, name)].data() + HEAD, region(0, 0) + HEAD, fr) == 0, "v0.40: the WAV reads back: %u frames at %u us, the region's codes", fr, st); }
     CHECK(quiet[0] == 0, "the sound plays again");
     {   // v0.37 (Krikor's report): a drop never writes over a file the folder has; a sound loaded during the import is left alone
-        const int id_a = mores[0][M_ID1]; const std::vector<unsigned char> keep_a = files[name];
+        const int id_a = mores[0][M_ID1]; const std::vector<unsigned char> keep_a = files[fk(FOLDER_TEMP, name)];
         probe_taken = 3; probe_names.clear();             // the first three names looked at are taken (as the old sounds' files)
         key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP);
         int n2 = 0; while ((job.kind != JOB_NONE || drop_ticket) && n2 < 2000) { frame(); ++n2; }
-        char nn[12]; file_name(nn, (u32)mores[0][M_ID1]); bool none_written = true;
-        for (const std::string& t : probe_names) if (files.count(t) || t == nn) none_written = false;
-        CHECK(probe_names.size() == 3 && none_written && mores[0][M_ID1] != id_a && files.count(nn) && files[name] == keep_a,
+        char nn[16]; ill_name(nn, (u32)mores[0][M_ID1]); bool none_written = true;
+        for (const std::string& t : probe_names) if (has_file(t) || t == nn) none_written = false;
+        CHECK(probe_names.size() == 3 && none_written && mores[0][M_ID1] != id_a && has_file(nn) && files[fk(FOLDER_TEMP, name)] == keep_a,
               "v0.37: the first 3 names looked at are taken (%s ...): none written, the drop takes another (%s); the older file %s untouched", probe_names.empty() ? "" : probe_names[0].c_str(), nn, name);
         // a sound loaded onto the slot during the import (its ids change): the drop kept as a new file, the sound not changed
         std::vector<unsigned char> f2(16 + 500, 128); for (int i = 0; i < 16; ++i) f2[i] = 0; f2[0] = 'I'; f2[1] = 'L'; f2[2] = 'M'; f2[3] = '1'; f2[4] = 0xf4; f2[5] = 1; f2[9] = 34;
-        files["1234.ilm"] = f2;
+        files[fk(0, "1234.ilm")] = f2;
         const size_t nfiles = files.size();
         key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP);
         int n3 = 0; bool swapped = false;
-        while ((job.kind != JOB_NONE || drop_ticket) && n3 < 2000) { frame(); ++n3; if (!swapped && job.kind == JOB_FEED) { mores[0][M_ID1] = 0x1234; mores[0][M_ID2] = 0; swapped = true; } }
+        while ((job.kind != JOB_NONE || drop_ticket) && n3 < 2000) { frame(); ++n3; if (!swapped && job.kind == JOB_FEED) { mores[0][M_ID1] = 0x1234; mores[0][M_KIND1] = 0; mores[0][M_ID2] = 0; swapped = true; } }
         for (int i = 0; i < 200 && lay_frames[0] != 500; ++i) frame();
         CHECK(swapped && mores[0][M_ID1] == 0x1234 && mores[0][M_ID2] == 0 && files.size() == nfiles + 1 && lay_frames[0] == 500,
               "v0.37: another sound loaded during the import: its ids untouched, the drop kept as a new file, the region holds the loaded sound's layer (%u frames)", (unsigned)lay_frames[0]);
-        mores[0][M_ID1] = id_a; mores[0][M_ID2] = 0; for (int i = 0; i < 30; ++i) frame();   // back to the first drop's layer, as below expects
+        mores[0][M_ID1] = id_a; mores[0][M_KIND1] = 1; mores[0][M_ID2] = 0; for (int i = 0; i < 30; ++i) frame();   // back to the first drop's layer, as below expects
         CHECK(lay_frames[0] == 29412 || lay_frames[0] == 29413, "v0.37: the first drop's layer back (%u frames)", (unsigned)lay_frames[0]);
     }
     frame(); ppm("page_layer1.ppm");
@@ -233,7 +250,7 @@ int main() {
     CHECK(!loop_view, "v0.33: shift + ochre click in EDIT: MAIN");
     frame(1); ppm("page_shift.ppm");
     // v0.33e: no compensation: a quiet clip (-30 dBFS), clean at DRIVE 0 and +8 (LINE), comes in 8 dB hotter.
-    { const unsigned char* d = (const unsigned char*)op1f_memory(0, 1) + 16;
+    { const unsigned char* d = (const unsigned char*)op1f_memory(0, 1) + HEAD;
       params[0][P_RATE] = 129 - 34; lifted.clear(); for (int i = 0; i < 44100; ++i) lifted.push_back((short)(1036 * sin(i * 0.0627) * exp(-i / 20000.0)));
       key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP); { int k = 0; while ((job.kind != JOB_NONE || drop_ticket) && k < 2000) { frame(); ++k; } }
       double e0 = 0; for (unsigned i = 0; i < 4000; ++i) e0 += (d[i] - 128.0) * (d[i] - 128.0);
@@ -297,7 +314,7 @@ int main() {
                 "v0.33e: DRIVE 0 against the clip (%.1f dBFS rms): line %+.2f, mic %+.2f, comp %+.2f dB; -12 / +12: line %+.1f / %+.1f, mic %+.1f / %+.1f, comp %+.1f / %+.1f; rails %d",
                 rin, got[2][1], got[0][1], got[1][1], got[2][0], got[2][2], got[0][0], got[0][2], got[1][0], got[1][2], rails); } }
     // v0.5: a stereo cut comes in as a mono layer: L + R, L or R. The cut: L a sine, R silent; then L silent, R the sine
-    { const unsigned char* d = (const unsigned char*)op1f_memory(0, 1) + 16;
+    { const unsigned char* d = (const unsigned char*)op1f_memory(0, 1) + HEAD;
       double e[3]; const int folds[3] = {FOLD_MIX, FOLD_L, FOLD_R};
       for (int f = 0; f < 3; ++f) {
           // v0.33d: the sine at -18 dBFS (was -30: with the rms compensation at DRIVE +10 that is ~4 codes, the code's floor biased it)
@@ -313,8 +330,8 @@ int main() {
       // a stereo layer file of v0.4 loads as mono, (L + R) / 2
       std::vector<unsigned char> f(16 + 2 * 1000); memcpy(f.data(), "ILM1", 4); f[4] = 1000 & 255; f[5] = 1000 >> 8; f[8] = 1; f[9] = 34;
       for (int i = 0; i < 1000; ++i) { f[16 + 2 * i] = 200; f[16 + 2 * i + 1] = 101; }
-      files["0abc.ilm"] = f; mores[0][M_ID2] = 0xabc; int k = 0; do { frame(); ++k; } while ((job.kind != JOB_NONE || lay_frames[1] != 1000) && k < 50);
-      const unsigned char* d2 = (const unsigned char*)op1f_memory(0, 1) + 401408 + 16;
+      files[fk(0, "0abc.ilm")] = f; mores[0][M_KIND2] = 0; mores[0][M_ID2] = 0xabc; int k = 0; do { frame(); ++k; } while ((job.kind != JOB_NONE || lay_frames[1] != 1000) && k < 50);
+      const unsigned char* d2 = (const unsigned char*)op1f_memory(0, 1) + 401408 + HEAD;
       CHECK(lay_frames[1] == 1000 && lay_stereo[1] == 0 && d2[0] == 151 && d2[999] == 151, "a stereo file loads as a mono layer: %u frames, code %u (= (200 + 101 + 1) / 2)", (unsigned)lay_frames[1], d2[0]); }
     // v0.33: SOUND (EDIT WS page 2), for the drop layer (layer 1 here): TUNE, VOLUME, PLAY MODE (v0.4-v0.32: MAIN with shift)
     CHECK(drop_target == 0 && turn(0, 1024, 1) == 1, "v0.33: shift + blue on MAIN is the pack's (MOD amount)"); frame();
@@ -376,7 +393,7 @@ int main() {
     { auto count = [](unsigned short c) { int n = 0; for (int y = WAVE1_Y; y < WAVE1_Y + WAVE_H; ++y) for (int x = WAVE_X; x < WAVE_X + WAVE_W; ++x) if (fb[y][x] == c) ++n; return n; };
       auto rows = []() { int top = 999, bottom = -1; for (int y = WAVE1_Y; y < WAVE1_Y + WAVE_H; ++y) for (int x = WAVE_X + 20; x < WAVE_X + WAVE_W - 20; ++x) if (fb[y][x] == (unsigned short)CONCRETE || fb[y][x] == (unsigned short)HOT_FILL) { if (y < top) top = y; if (y > bottom) bottom = y; } return bottom - top + 1; };
       const int keep = mores[0][vi(0, V_VOL)];
-      { unsigned char* d = (unsigned char*)op1f_memory(0, 1) + 16; for (unsigned i = 0; i < lay_frames[0]; ++i) d[i] = (unsigned char)(128 + 120 * sin(i * 0.05)); view_key[0] = 1; }   // a loud sine (layer 1 held the silent R)
+      { unsigned char* d = (unsigned char*)op1f_memory(0, 1) + HEAD; for (unsigned i = 0; i < lay_frames[0]; ++i) d[i] = (unsigned char)(128 + 120 * sin(i * 0.05)); view_key[0] = 1; }   // a loud sine (layer 1 held the silent R)
       mores[0][vi(0, V_VOL)] = 49; frame(); const int hot0 = count((unsigned short)HOT_FILL), h0 = rows();
       mores[0][vi(0, V_VOL)] = 73; frame(); const int hot24 = count((unsigned short)HOT_FILL), h24 = rows(); ppm("page_boost.ppm");
       mores[0][vi(0, V_VOL)] = 37; frame(); const int h12 = rows();
@@ -429,8 +446,8 @@ int main() {
     CHECK(mores[0][M_ID1] == id1 && lay_frames[0] > 0 && erase_armed, "a second click 200 frames later: armed again, nothing erased");
     click(CLICK_GREY, 1); frame(); click(CLICK_RED, 1); frame(); frame();
     CHECK(loop_view == VIEW_KEYMAP, "v0.33: the second click on EDIT MAP's KEYMAP (shift + grey click went there)");
-    { char nm[12]; file_name(nm, (u32)id1);
-      CHECK(mores[0][M_ID1] == 0 && lay_frames[0] == 0 && files.count(nm), "two clicks: layer 1 erased (its id 0, no frames), its file %s still there", nm);
+    { char nm[16]; ill_name(nm, (u32)id1);
+      CHECK(mores[0][M_ID1] == 0 && mores[0][M_KIND1] == 0 && lay_frames[0] == 0 && has_file(nm), "two clicks: layer 1 erased (its id 0, kind 0, no frames), its file %s still there (erased by the next load or save)", nm);
       bool starts_back = true; for (int i = 0; i < 9; ++i) if (mores[0][i] != mstarts[i]) starts_back = false;
       CHECK(starts_back && mores[0][vi(0, V_VOL)] == 49 && mores[0][vi(0, V_TUNE)] == 0 && mores[0][vi(0, V_MODE)] == IL_FWD && mores[0][M_ID2] == 0xabc,
             "v0.5: layer 1's loop, start, end, VOLUME, TUNE, MODE back to their starts; layer 2 untouched"); }
@@ -601,7 +618,7 @@ int main() {
         int n = 0; while ((params[S][P_PRESET] != 0 || job.kind != JOB_NONE || !lay_frames[2 * S] || !lay_frames[2 * S + 1]) && n < 400) { frame(); ++n; }
         CHECK(params[S][P_PRESET] == 0 && n >= PRESET_HOLD - 1, "the code set back to 0 after the values held (%d frames)", n);
         const IlPresetFile* f1 = preset_file((u32)pr->more[M_ID1]); const IlPresetFile* f2 = preset_file((u32)pr->more[M_ID2]);
-        CHECK(f1 && f2 && lay_frames[2 * S] == get_u32(f1->data + 4) && lay_frames[2 * S + 1] == get_u32(f2->data + 4) && lay_st[2 * S] == f1->data[9] && lay_st[2 * S + 1] == f2->data[9],
+        CHECK(f1 && f2 && lay_frames[2 * S] == get_u32(f1->data + 40) && lay_frames[2 * S + 1] == get_u32(f2->data + 40) && il_udiv(1000000u, lay_st[2 * S]) == get_u32(f1->data + 24) && il_udiv(1000000u, lay_st[2 * S + 1]) == get_u32(f2->data + 24),   // v0.40: WAV
               "both layers from the pack: %u frames at %u us, %u at %u us", (unsigned)lay_frames[2 * S], (unsigned)lay_st[2 * S], (unsigned)lay_frames[2 * S + 1], (unsigned)lay_st[2 * S + 1]);
         CHECK(memcmp(region(S, 0), f1->data, f1->bytes) == 0 && memcmp(region(S, 1), f2->data, f2->bytes) == 0, "the layers' codes are the pack's, to the byte");
         CHECK(files.size() == files_before, "no file written for a factory layer");
@@ -628,7 +645,7 @@ int main() {
             params[T][P_PRESET] = IL_PRESET[k].code;
             n = 0; while ((params[T][P_PRESET] || job.kind != JOB_NONE) && n < 400) { frame(); ++n; }
             for (int i = 0; i < (int)MORES; ++i) if (mores[T][i] != IL_PRESET[k].more[i]) all = 0;
-            if (IL_PRESET[k].more[M_ID1] && lay_frames[2 * T] != get_u32(preset_file((u32)IL_PRESET[k].more[M_ID1])->data + 4)) all = 0;
+            if (IL_PRESET[k].more[M_ID1] && lay_frames[2 * T] != get_u32(preset_file((u32)IL_PRESET[k].more[M_ID1])->data + 40)) all = 0;   // v0.40: the WAV's data size
             // v0.34: each preset's note sounds; with a modulation, the same note at MOD 0 comes out otherwise
             riding |= 1u << T; double pk3; const double r1 = render_note(T, 60, &pk3); const double sg1 = render_sig; int moved = 1;
             const int amt = mores[T][M_MOD];
@@ -656,7 +673,7 @@ int main() {
         click(CLICK_GREY, 1); frame();
         CHECK(loop_view == VIEW_KEYMAP, "v0.33: MAIN -> EDIT MAP again: KEYMAP (its first page)");
         CHECK(click(CLICK_OCHRE, 1) == 0 && click(CLICK_BLUE, 1) == 0 && loop_view == VIEW_KEYMAP, "v0.33 KEYMAP: shift + ochre / blue clicks are not the page's");
-        for (int i = (int)M_KEYS; i < (int)MORES; ++i) mores[0][i] = IL_MORE_START[i];
+        for (int i = (int)M_KEYS; i < (int)MORES_V35; ++i) mores[0][i] = IL_MORE_START[i];   // v0.40: the keys / vel values only (not the file kinds)
         CHECK(mores[0][M_KEYS] == 0 && mores[0][M_SPLIT] == 60 && mores[0][M_XFADE] == 12 && mores[0][M_XOFF] == 0 && mores[0][M_KMOD] == 0, "v0.21: the starts: off, split c4, xfade 12, offset 0, mod on");
         ppm("page_keys_off.ppm");
         key(CLICK_BLUE, OP1F_DOWN); key(CLICK_BLUE, OP1F_UP); frame();
