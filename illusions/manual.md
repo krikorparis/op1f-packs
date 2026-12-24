@@ -23,7 +23,7 @@ A factory sound's samples are carried in the pack. Loading one copies them as te
 
 1. Lift a cut on the tape.
 2. Go to illusions' page (`T1`).
-3. Drop. The cut goes through the Mirage's sampling path (as set on SAMPLING) into the drop layer; the page shows the progress.
+3. Drop. The cut goes through the Mirage's sampling path (as set on SAMPLING) into the drop layer; the page shows the progress. maximum length is 6 seconds per drop.
 
 press `orange` (any page): the drop layer, 1 or 2. Its number is boxed with DROP under it (2 DROP left of the keyboard while layer 2 has no sample).
 
