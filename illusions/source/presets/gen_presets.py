@@ -4,13 +4,14 @@
 A set folder (presets/factory/ for Krikor's, presets/test/ for the test presets) holds:
   sounds/*.json   sounds saved on the unit with illusions (user/audio/preset_synth/..., disk mode): one file a preset;
                   the preset's name is the file's "name" member (or the file name), 1-23 of a-z 0-9 ' ' '-' '_'
-  layers/*.ilm    the layer files those sounds name (user/pf/illusions/<id>.ilm, the id in hex = the sound's file value)
+  layers/*.wav    the layer files those sounds name, as WAV (v0.40: <id>.wav, the id in hex = the sound's file value;
+                  an old <id>.ilm from the unit is converted with layerfile.py first: no old format in the sources)
   registry.json   written by this script: each preset's code and each layer file's id, kept from build to build
                   (a factory sound the unit holds is never written again, so a code or an id must never change meaning)
                   and "code_base" / "id_base" (factory 32000 / 0xffc0, test 32700 / 0xfff0)
 
 It writes into the pack folder (pack/illusions/):
-  illusions_presets.h   the presets' more values and their layers' codes (header + codes as .ilm), for illusions.cpp
+  illusions_presets.h   the presets' more values and their layers as WAV bytes (v0.40; header + codes), for illusions.cpp
   <sound>.json          one bundled sound a preset: the saved sound's standard members, its op1f_more left out, knob 6
                         (value 6, "preset") set to the preset's code; name = the preset's name
   empty.json            the recipe's first sound ("init" renamed, OSC2 DETUNE 0), "preset" 0
@@ -30,6 +31,7 @@ and puts the sounds into recipe.json ("sounds": empty, then the presets in the r
   so a layer keeps its id when the trim changes.
 """
 import argparse, json, os, re, struct, sys
+from layerfile import read_layer, wav_bytes
 
 SOUND_MEMBERS = ["adsr", "fx_active", "fx_params", "fx_type", "knobs", "lfo_active", "lfo_params", "lfo_type", "mtime",
                  "name", "octave", "original_folder", "synth_version", "type", "op1f_engine"]
@@ -84,19 +86,14 @@ def fail(text):
     sys.exit("gen_presets: " + text)
 
 
-def read_ilm(path):
-    b = open(path, "rb").read()
-    if len(b) < HEAD or b[:4] != b"ILM1":
-        fail("%s is not an illusions layer file (ILM1)" % path)
-    frames, stereo, st = struct.unpack_from("<I", b, 4)[0], b[8], b[9]
-    if not 30 <= st <= 99:
-        fail("%s: sample time %d us outside 30..99" % (path, st))
-    n = frames * (2 if stereo else 1)
-    if HEAD + n > len(b):
-        fail("%s: %d frames but only %d bytes of codes" % (path, frames, len(b) - HEAD))
-    codes = bytearray(b[HEAD:HEAD + n])
-    if stereo:                                   # as illusions.cpp loads an old stereo file: (L + R + 1) / 2
-        codes = bytearray((codes[2 * i] + codes[2 * i + 1] + 1) >> 1 for i in range(frames))
+def read_wav(path):
+    """v0.40: a layer WAV (layerfile.py); its codes as before (0 stored as 1)."""
+    if not path.endswith(".wav"):
+        fail("%s: layers are WAV in the sources (v0.40)" % path)
+    try:
+        frames, st, codes = read_layer(path)
+    except ValueError as e:
+        fail(str(e))
     if frames > CODES_MOST:
         fail("%s: %d frames, more than a layer holds (%d)" % (path, frames, CODES_MOST))
     codes = bytearray(c if c else 1 for c in codes)   # 0 is stored as 1 (the Mirage's)
@@ -174,11 +171,11 @@ def main():
             fid = vals[file_at[li]]
             if fid == 0:
                 continue
-            path = os.path.join(ldir, "%04x.ilm" % fid)
+            path = os.path.join(ldir, "%04x.wav" % fid)
             if not os.path.exists(path):
-                fail("%s: layer %d's file %04x.ilm is not in %s" % (fn, li + 1, fid, ldir))
-            frames, st, codes = read_ilm(path)
-            data, crc = ilm_bytes(frames, st, codes)             # the key: the whole file's (an id kept when the trim changes)
+                fail("%s: layer %d's file %04x.wav is not in %s" % (fn, li + 1, fid, ldir))
+            frames, st, codes = read_wav(path)
+            data, crc = ilm_bytes(frames, st, codes)             # the key: as before v0.40 (the old .ilm form's), so ids keep their meaning
             key = "%08x-%d-%d" % (crc, frames, st)
             ent = next((f for f in reg["files"] if f["key"] == key), None)
             if ent is None:
@@ -186,7 +183,7 @@ def main():
                 nid = max(used + [id_base]) + 1
                 if nid > min(0xfffe, id_base + 63):
                     fail("no layer id left in the set's range")
-                ent = {"id": nid, "key": key, "from": "%04x.ilm" % fid}
+                ent = {"id": nid, "key": key, "from": "%04x.wav" % fid}
                 reg["files"].append(ent)
             use = layer_use.setdefault(ent["id"], {"frames": frames, "st": st, "codes": codes, "keep": 0, "by": []})
             use["keep"] = max(use["keep"], keep_of(vals, idx, li, frames, codes, not a.keep_tails))
@@ -197,7 +194,7 @@ def main():
     # the layers, trimmed (2026-12-19)
     for fid, u in sorted(layer_use.items()):
         keep = max(1, min(u["keep"], u["frames"]))
-        files_used[fid] = ilm_bytes(keep, u["st"], u["codes"][:keep])[0]
+        files_used[fid] = wav_bytes(u["st"], u["codes"][:keep])       # v0.40: the region's WAV bytes
         print("layer %04x (%s): %d -> %d frames (%d bytes saved)" % (fid, ", ".join(u["by"]), u["frames"], keep, u["frames"] - keep))
 
     # illusions_presets.h

@@ -16,6 +16,7 @@ v0.36 (Krikor): the four renamed without "wt " (their codes 32708-32711 kept: th
   "sync lead"   saw (slave) and sine (master, its one-cycle loop restarts oscillator 1 each cycle), SYNC 55 (oscillator 1
                    about +13 semitones), RESO 20"""
 import json, math, os, random, struct, sys
+from layerfile import write_wav
 
 out, recipe_path, init_path = sys.argv[1:4]
 eng = json.load(open(recipe_path))["card"]["asks"][0]
@@ -33,9 +34,9 @@ def word(pname, v):                      # the base's word_of (module/build_r6d_
     return min(32767, d * q + ((d * f) >> 16))
 
 
-def ilm(path, st, codes):
+def ilm(path, st, codes):                # v0.40: written as a layer WAV (layerfile.py): <id>.wav
     codes = bytes(max(1, min(255, int(c))) for c in codes)
-    open(path, "wb").write(b"ILM1" + struct.pack("<I", len(codes)) + bytes([0, st, 0, 0]) + b"\0\0\0\0" + codes)
+    write_wav(path[:-4] + ".wav" if path.endswith(".ilm") else path, st, codes)
 
 
 def values(**kw):

@@ -16,6 +16,7 @@
            Loop start on cycle 1, loop end after cycle 8; oscillator 2 rings oscillator 1 (RING 50), LAYER MIX 0.
            Option A (Krikor): no LFO in the sound (a factory sound cannot carry an LFO on a more value)."""
 import json, math, os, random, shutil, struct, sys
+from layerfile import read_layer, write_wav
 
 out, kdir, tdir, recipe_path, init_path = sys.argv[1:6]
 eng = json.load(open(recipe_path))["card"]["asks"][0]
@@ -35,9 +36,19 @@ def word(pname, v):                      # the base's word_of (module/build_r6d_
     return min(32767, d * q + ((d * f) >> 16))
 
 
-def ilm(fid, st, codes):
+def ilm(fid, st, codes):                 # v0.40: written as a layer WAV (layerfile.py), <fid>.wav
     codes = bytes(max(1, min(255, int(round(c)))) for c in codes)
-    open(os.path.join(LD, "%04x.ilm" % fid), "wb").write(b"ILM1" + struct.pack("<I", len(codes)) + bytes([0, st, 0, 0]) + b"\0\0\0\0" + codes)
+    write_wav(os.path.join(LD, "%04x.wav" % fid), st, codes)
+
+
+def copy_layer(src_dir, fid):            # v0.40: a layer from the unit (old <fid>.ilm or <fid>.wav) into the set as <fid>.wav
+    for ext in (".wav", ".ilm"):
+        path = os.path.join(src_dir, "%04x%s" % (fid, ext))
+        if os.path.exists(path):
+            frames, st, codes = read_layer(path)
+            write_wav(os.path.join(LD, "%04x.wav" % fid), st, codes)
+            return
+    sys.exit("make_factory_presets: layer %04x not in %s" % (fid, src_dir))
     return len(codes)
 
 
@@ -71,7 +82,7 @@ for fn in sorted(os.listdir(kdir)):
     for k in ("file 1", "file 2"):
         fid = v[names.index(k)]
         if fid:
-            shutil.copyfile(os.path.join(kdir, "%04x.ilm" % fid), os.path.join(LD, "%04x.ilm" % fid))
+            copy_layer(kdir, fid)
     json.dump(s, open(os.path.join(SD, s["name"].lower() + ".json"), "w"))
     print("krikor: %s (%s)" % (s["name"], fn))
 
@@ -82,7 +93,7 @@ for src, name in (("wt_fm.json", "fmizer"), ("wt_ring.json", "ringo"), ("sine.js
     for k in ("file 1", "file 2"):
         fid = v[names.index(k)]
         if fid:
-            shutil.copyfile(os.path.join(tdir, "layers", "%04x.ilm" % fid), os.path.join(LD, "%04x.ilm" % fid))
+            copy_layer(os.path.join(tdir, "layers"), fid)
     print("kept: %s -> %s" % (s["name"], name))
     s["name"] = name
     json.dump(s, open(os.path.join(SD, name + ".json"), "w"))
