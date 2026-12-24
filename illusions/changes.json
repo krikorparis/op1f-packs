@@ -4,7 +4,9 @@
    "version": 41,
    "date": "2026-12-24",
    "items": [
-    "The saved layer files are kept in two folders, illusions and illusions_2 (with illusionstemp for the temporary ones): a save puts them into the first of the two that shows fewer than 64 files, and when both show 64 into illusions_2 past 64 (kept and played, but not shown on the computer).",
+    "Saved layer files go to two folders, illusions and illusions_2; temporary ones go to illusionstemp.",
+    "A save puts them into the first of the two that shows fewer than 64 files; when both show 64, into illusions_2 past 64.",
+    "Files past 64 are kept and played, but not shown on the computer.",
     "illusions_2 holds READ_ME_file_count.txt: each folder's real count, how many files the computer does not show, and how to see them.",
     "A file number is never given twice, also after a restart (the last one is kept in illusionstemp/temp_list.txt).",
     "The sound is version 39's."
@@ -14,9 +16,13 @@
    "version": 40,
    "date": "2026-12-24",
    "items": [
-    "A layer's sample is now a WAV file (8-bit, mono, at the layer's own rate): a computer plays it at its pitch. The files are named ill_00001.wav, ill_00002.wav ... in the order they are made.",
-    "Drops, and the layers of a sound you load (once the sound list is closed), are temporary files in the folder illusionstemp until the sound is saved; saving the sound keeps them. Loading or previewing another sound on that synth, changing its engine, or a restart erases the temporary files no sound uses, so the files of unsaved drops no longer pile up.",
-    "Sounds made before keep their xxxx.ilm files in illusions and still load; illusions never deletes them. Load and save such a sound again to give it WAV files; once every sound you want is saved again, the .ilm files can be deleted on the computer.",
+    "A layer's sample is now a WAV file (8-bit, mono, at the layer's own rate): a computer plays it at its pitch.",
+    "The files are named ill_00001.wav, ill_00002.wav ... in the order they are made.",
+    "Drops, and the layers of a sound you load (once the sound list is closed), are temporary files in illusionstemp until the sound is saved, which keeps them.",
+    "Loading or previewing another sound on that synth, changing its engine, or a restart erases the temporary files no sound uses.",
+    "So the files of unsaved drops no longer pile up.",
+    "Sounds made before keep their xxxx.ilm files in illusions and still load; illusions never deletes them.",
+    "Load and save such a sound again to give it WAV files; once every sound you want is saved again, the .ilm files can be deleted on the computer.",
     "The factory sounds' samples are WAV in the pack; loading one copies its samples as temporary files, like any sound."
    ]
   },
@@ -24,7 +30,9 @@
    "version": 39,
    "date": "2026-12-23",
    "items": [
-    "New factory sounds in the Illusions folder: darkcrystal, darkwoods, hardsub, kingdom, lifestrings, loadsofun (the author's), subzero (a sub bass with a high ring modulation on top), sparks (fire and thunder by FM, percussive) and xcross (two wavetables: turn LOOP END, or point the LFO at \"lend 1\", to change the timbre; the pitch stays).",
+    "New factory sounds in the Illusions folder: darkcrystal, darkwoods, hardsub, kingdom, lifestrings, loadsofun (the author's).",
+    "Also new: subzero (a sub bass with a high ring modulation on top) and sparks (fire and thunder by FM, percussive).",
+    "Also new: xcross (two wavetables: turn LOOP END, or point the LFO at \"lend 1\", to change the timbre; the pitch stays).",
     "fm keys, ring bell and sine are renamed fmizer, ringo and siner. The test sounds fade pad, ring pan, saw loop, am hollow and sync lead are gone.",
     "Copies of the older sounds already on a unit now load as empty sounds: delete them in disk mode (user/synth_presets/illusions/).",
     "The engine is version 37's."
@@ -34,7 +42,8 @@
    "version": 37,
    "date": "2026-12-23",
    "items": [
-    "Fixed: a drop could write its sample over an older sound's layer file, so that older sound played the new sample. A drop's file now never takes the name of a file the folder already has.",
+    "Fixed: a drop could write its sample over an older sound's layer file, so that older sound played the new sample.",
+    "A drop's file now never takes the name of a file the folder already has.",
     "Fixed: a sound loaded onto the synth slot while a drop is being imported no longer gets the dropped sample; the drop is kept as a file only.",
     "A layer already replaced this way cannot be brought back by the pack: its old file was written over. Sounds and drops made with this version are safe.",
     "Otherwise as version 36."
@@ -44,7 +53,8 @@
    "version": 36,
    "date": "2026-12-23",
    "items": [
-    "The four wavetable sounds are renamed without \"wt\": ring bell, fm keys, am hollow and sync lead. The same sounds: copies already on a unit under the old names keep working; delete them in disk mode if you like (user/synth_presets/illusions/).",
+    "The four wavetable sounds are renamed without \"wt\": ring bell, fm keys, am hollow and sync lead.",
+    "The same sounds: copies already on a unit under the old names keep working; delete them in disk mode if you like (user/synth_presets/illusions/).",
     "Otherwise as version 35."
    ]
   },
@@ -52,24 +62,26 @@
    "version": 35,
    "date": "2026-12-23",
    "items": [
-    "New menus: the main page holds only what is played (FREQ, RESO, OSC2 DETUNE, LAYER MIX; with shift MOD amount, MOD TYPE, WIDTH, OUTPUT). shift + press blue opens SAMPLING, shift + press ochre EDIT WS, shift + press grey EDIT MAP; the same again goes back.",
-    "On every page press orange picks the drop layer, and shift + press orange twice erases it.",
-    "SAMPLING: SAMPLE RATE, STEREO CUT, the input PATH (mic, mic with the NE570 compressor, or line) and DRIVE -12..+18 dB. A new sound starts on line at 0; a soft clip before the 8-bit A/D keeps the sample from clipping digitally.",
+    "New menus: the main page holds only what is played (FREQ, RESO, OSC2 DETUNE, LAYER MIX; with shift MOD amount, MOD TYPE, WIDTH, OUTPUT).",
+    "shift + press blue opens SAMPLING, ochre EDIT WS, grey EDIT MAP; the same again goes back. On every page press orange picks the drop layer.",
+    "SAMPLING: SAMPLE RATE, STEREO CUT, the input PATH (mic, mic with the NE570 compressor, or line), DRIVE -12..+18 dB. A new sound starts on line at 0.",
     "EDIT WS: EDIT (start, end, loop start, loop end) and SOUND (VOLUME, TUNE, the loop's FADE, PLAY MODE); press ochre turns the page.",
-    "EDIT MAP: KEYMAP and one VEL page. VEL: SPLIT (press blue: vel mix off, 1>2 or 2>1), XFADE, OSC2 DET and OSC1 MOD; with shift each one's RETURN time and the fade's OFFSET from the split.",
-    "Back in the Illusions folder: sine, fade pad, ring pan and saw loop, and four new wavetable sounds, one for each modulation type: wt ring bell, wt fm keys, wt am hollow and wt sync lead.",
-    "The page's centre scene is lower, and a sun in it shows OUTPUT.",
-    "The sampling path and the input run in Blackfin assembly: a drop takes about half the CPU it did. The voices sound as before."
+    "EDIT MAP: KEYMAP and VEL: SPLIT (press blue: vel mix off, 1>2 or 2>1), XFADE, OSC2 DET, OSC1 MOD; shift: each RETURN time, the fade's OFFSET.",
+    "Back in the Illusions folder: sine, fade pad, ring pan, saw loop, and wt ring bell, wt fm keys, wt am hollow, wt sync lead (one per mod type).",
+    "shift + press orange twice erases the drop layer. A soft clip before the 8-bit A/D keeps the sample from clipping digitally.",
+    "The centre scene is lower; a sun in it shows OUTPUT. Sampling path and input in Blackfin assembly: a drop takes half the CPU. Voices as before."
    ]
   },
   {
    "version": 31,
    "date": "2026-12-20",
    "items": [
-    "The main page shows which velocity pages are on: VEL L D M right of the keyboard. VEL lights when one is on; L (vel mix), D (vel det) and M (vel mod) take their colours when on.",
+    "The main page shows which velocity pages are on: VEL L D M right of the keyboard.",
+    "VEL lights when one is on; L (vel mix), D (vel det) and M (vel mod) take their colours when on.",
     "A dot after a letter whose return time is set, and a bar under VEL with the velocity of the note being played.",
     "The keyboard's keys a pixel narrower; the drop layer's number in a larger box with DROP under it, and 2 DROP left of the keyboard when layer 2 is empty.",
-    "The test sounds (sine, fade pad, ring pan, saw loop) are no longer in the pack: the Illusions folder holds empty. Test sounds already on a unit load as empty: delete them in disk mode (user/synth_presets/illusions/).",
+    "The test sounds (sine, fade pad, ring pan, saw loop) are no longer in the pack: the Illusions folder holds empty.",
+    "Test sounds already on a unit load as empty: delete them in disk mode (user/synth_presets/illusions/).",
     "On the advanced page the modulation at 0 reads 0 (AUTO PAN at 0 still reads off).",
     "The sound is unchanged."
    ]
