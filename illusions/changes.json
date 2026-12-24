@@ -1,6 +1,26 @@
 {
  "changes": [
   {
+   "version": 41,
+   "date": "2026-12-24",
+   "items": [
+    "The saved layer files are kept in two folders, illusions and illusions_2 (with illusionstemp for the temporary ones): a save puts them into the first of the two that shows fewer than 64 files, and when both show 64 into illusions_2 past 64 (kept and played, but not shown on the computer).",
+    "illusions_2 holds READ_ME_file_count.txt: each folder's real count, how many files the computer does not show, and how to see them.",
+    "A file number is never given twice, also after a restart (the last one is kept in illusionstemp/temp_list.txt).",
+    "The sound is version 39's."
+   ]
+  },
+  {
+   "version": 40,
+   "date": "2026-12-24",
+   "items": [
+    "A layer's sample is now a WAV file (8-bit, mono, at the layer's own rate): a computer plays it at its pitch. The files are named ill_00001.wav, ill_00002.wav ... in the order they are made.",
+    "Drops, and the layers of a sound you load (once the sound list is closed), are temporary files in the folder illusionstemp until the sound is saved; saving the sound keeps them. Loading or previewing another sound on that synth, changing its engine, or a restart erases the temporary files no sound uses, so the files of unsaved drops no longer pile up.",
+    "Sounds made before keep their xxxx.ilm files in illusions and still load; illusions never deletes them. Load and save such a sound again to give it WAV files; once every sound you want is saved again, the .ilm files can be deleted on the computer.",
+    "The factory sounds' samples are WAV in the pack; loading one copies its samples as temporary files, like any sound."
+   ]
+  },
+  {
    "version": 39,
    "date": "2026-12-23",
    "items": [

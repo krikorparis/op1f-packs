@@ -17,7 +17,7 @@ The Illusions folder of the sound list holds:
 - `sparks`: fire and thunder by FM: a low sine whose pitch a crackle on layer 2 throws about; percussive.
 - `xcross`: two wavetables of 32 cycles, gaining harmonics cycle by cycle, oscillator 2 ringing oscillator 1. Each step of LOOP END (EDIT WS) is one whole cycle: turning it changes the timbre, never the pitch. For a slow sweep point the LFO (value) at `lend 1`.
 - `fmizer`, `ringo`, `siner`: wavetable examples (FM, ring, a plain looped sine).
-A factory sound's samples are carried in the pack (nothing is written to the `illusions` folder for them); a sound saved from it plays them while the pack is installed.
+A factory sound's samples are carried in the pack. Loading one copies them as temporary sample files, like any sound (see The sample files).
 
 ## Give it a sample
 
@@ -29,7 +29,7 @@ press `orange` (any page): the drop layer, 1 or 2. Its number is boxed with DROP
 
 - Layer 2 without a sample of its own plays layer 1's.
 - Lift on illusions' page copies the sound, not a cut: lift on the tape.
-- The layers' samples are kept as files in the `illusions` folder (disk mode) and come back with the sound.
+- The layers' samples are kept as files (see The sample files) and come back with the sound.
 
 ## The main page
 
@@ -105,7 +105,17 @@ On the main page, VEL L D M right of the keyboard shows which velocity uses are 
 
 ## Erase a layer
 
-`shift` + press `orange`, then again within 3 seconds. The drop layer forgets its sample and its settings go back to their starts. The file stays in the folder.
+`shift` + press `orange`, then again within 3 seconds. The drop layer forgets its sample and its settings go back to their starts. A sample already kept by a saved sound stays in its folder; an unsaved one is erased with the other temporary files.
+
+## The sample files
+
+Each layer's sample is a WAV file (8-bit, mono, at the layer's own rate: a computer plays it at its pitch), named `ill_00001.wav`, `ill_00002.wav` ... in the order they are made. A number is never given twice.
+
+- A drop, and the layers of a sound you load (once the sound list is closed), are temporary files in the folder `illusionstemp`, listed in its `temp_list.txt`.
+- Saving the sound keeps them: they move into `illusions`, or into `illusions_2` once `illusions` shows 64 files.
+- Loading or previewing another sound on that synth, changing its engine, or a restart erases the temporary files no sound uses: an unsaved drop is lost with the sound, as the OP-1 loses an unsaved sound.
+- Disk mode shows only the first 64 files of a folder. `illusions_2/READ_ME_file_count.txt` gives each folder's real count and how to see the other files. When both folders show 64, new files go into `illusions_2` past 64: kept and played, but not shown on the computer.
+- Sounds made before version 40 use files named `xxxx.ilm` in `illusions`; they still load, and illusions never deletes them. Load and save such a sound again to give it WAV files; once every sound you want is saved again, the `.ilm` files can be deleted on the computer.
 
 ## The screen
 
