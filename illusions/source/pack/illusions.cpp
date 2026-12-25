@@ -429,7 +429,7 @@ static int turned_used[4], turned_fine_used[4];
 static volatile int turned_shift[4] IL_SYM("turned_shift");   // MAIN with shift: MOD amount, MOD TYPE, WIDTH, OUTPUT
 static int turned_shift_used[4];
 static volatile u32 turns_seen IL_SYM("turns_seen"), turns_shift_seen IL_SYM("turns_shift_seen");   // v0.5: ochre / grey / red turns on MAIN, and with shift (the log)
-static volatile u32 zoom_knob IL_SYM("zoom_knob") = 4;   // the knob last turned with shift (EDIT: its point zoomed), 4: none
+static volatile u32 zoom_knob IL_SYM("zoom_knob") = 4;   // the knob last turned on this page, with or without shift (v0.46; EDIT: its point zoomed while shift is held), 4: none (a new page)
 // the clicks the frame acts on, counted (a click is one more)
 enum { UC_ERASE = 0, UC_LOOP = 1, UC_KEYS = 2, UC_KMOD = 3, UC_VMIX = 4, UI_CLICKS = 5 };
 static volatile u32 ui_clicks[UI_CLICKS] IL_SYM("ui_clicks");
@@ -446,6 +446,33 @@ static volatile u32 drop_down_at IL_SYM("drop_down_at"), drop_asked_at IL_SYM("d
 static volatile u32 drop_asks IL_SYM("drop_asks");        // Drop ups that asked the unit (the frame logs each)
 static volatile int drop_ask_answer IL_SYM("drop_answer");   // the unit's answer to the last ask (a ticket, or why not)
 static volatile u32 frame_now IL_SYM("frame_now");        // the frame count, as the input function reads it
+// v0.42 (Krikor, PLAN_v042 rounds 2-5): sampling from DROP (the start), EXT (whatever the unit's input menu picks) or MASTER
+// (what is heard, after the master effect). On SAMPLING a grey click turns the source DROP -> EXT -> MASTER; leaving
+// SAMPLING puts it back on DROP. With EXT or MASTER on SAMPLING, holding a key records into the drop layer until the key
+// is released, as the OP-1's sampler; the import runs while it records (a ring of RING samples), then the layer is as after
+// a Drop. The held key plays no note (Claude's proposal, round 1 P3). Shared words, single words each:
+//   rec_source  REC_: the input function (grey click); the frame puts it back to DROP off SAMPLING when nothing records
+//   rec_state   0 idle; 1 recording (the input function, the key's down); 2 stopping (the key's up; the stage when the
+//               ring is full; the frame when the layer's region is full); 0 again by the frame once the import is done
+//   rec_wr      samples the stage put in the ring; rec_rd those the frame took (both set to 0 by the input function at
+//               the start, when neither the stage nor the frame touches them)
+//   rec_peak    the stage's largest |sample| since the frame last took it (the meter); rec_fold the STEREO CUT (frame)
+//   rec_taken   the musical keys whose down was taken (bit key - 13, two words), so that only their ups are taken
+//   importing   1 while the frame imports a Drop (the input function starts no recording then)
+enum { REC_DROP = 0, REC_EXT = 1, REC_MASTER = 2, REC_SOURCES = 3, REC_IDLE = 0, REC_ON = 1, REC_STOP = 2,
+       RING = 16384, RING_BYTES = RING * 2, KEY_LOW = 13, KEY_HIGH = 53, KEY_SHIFT = 38 };
+// v0.43 (Krikor, PLAN_v042 round 6): only the 24 note keys record, by their numbers in the unit's logs (IllusionsDrums
+// v0.8d on): F G A B 39-42, C D E F 28-31, G A B C D E 48-53; F# G# A# 13-15, C# 32, D# F# G# A# C# D# 22-27. Bit k of the
+// two words: key number k (0..63).
+static const u32 NOTE_KEYS[2] IL_SYM("note_keys") = {0xffc0e000u, 0x003f0781u};
+static inline int note_key(u32 k) { return k < 64u && ((NOTE_KEYS[k >> 5] >> (k & 31u)) & 1u); }
+static volatile u32 rec_source IL_SYM("rec_source"), rec_state IL_SYM("rec_state"), rec_key IL_SYM("rec_key");
+static volatile u32 rec_slot IL_SYM("rec_slot"), rec_layer IL_SYM("rec_layer"), rec_wr IL_SYM("rec_wr"), rec_rd IL_SYM("rec_rd");
+static volatile u32 rec_over IL_SYM("rec_over"), rec_peak IL_SYM("rec_peak"), rec_fold IL_SYM("rec_fold"), rec_starts IL_SYM("rec_starts");
+static volatile u32 rec_taken[2] IL_SYM("rec_taken"), importing IL_SYM("importing");
+static short* volatile rec_ring IL_SYM("rec_ring");       // the ring, in the working memory past the 16 layers (the frame sets it)
+static short rec_scratch[64] IL_SYM("rec_scratch");       // where the stage's assembly writes a block it does not keep
+static int meter_db = -60;                                 // v0.42: the meter, dB of full scale, -60..0 (the frame)
 
 extern "C" void illusions_shown(unsigned where, unsigned how) OP1F_NAMED("illusions_shown");
 extern "C" void illusions_shown(unsigned where, unsigned how) {
@@ -455,14 +482,15 @@ extern "C" void illusions_shown(unsigned where, unsigned how) {
 }
 
 // What a click does, [knob][shift][page]: 0 not ours (the unit's); 0x10 | p: page p (a new page: no zoom); 0x20 | i:
-// ui_clicks[i] one more; 0x30: the drop layer 1 <> 2. (v0.33b, Krikor: FADE moved to SOUND's grey knob; EDIT's grey click free.)
+// ui_clicks[i] one more; 0x30: the drop layer 1 <> 2; 0x40: v0.42, the sampling source DROP -> EXT -> MASTER (not while a
+// recording is under way). (v0.33b, Krikor: FADE moved to SOUND's grey knob; EDIT's grey click free.)
 //                                       MAIN  SAMPL EDIT  SOUND KEYM  VEL
 static const u8 IL_ACT[48] IL_SYM("act") = {
     /* blue          */                   0,    0,    0x21, 0x21, 0x22, 0x24,
     /* shift + blue  */                   0x11, 0x10, 0,    0,    0,    0,
     /* ochre         */                   0,    0,    0x13, 0x12, 0x23, 0,
     /* shift + ochre */                   0x12, 0,    0x10, 0x10, 0,    0,
-    /* grey          */                   0,    0,    0,    0,    0x15, 0x14,
+    /* grey          */                   0,    0x40, 0,    0,    0x15, 0x14,
     /* shift + grey  */                   0x14, 0,    0,    0,    0x10, 0x10,
     /* red           */                   0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
     /* shift + red   */                   0x20, 0x20, 0x20, 0x20, 0x20, 0x20};
@@ -470,7 +498,27 @@ static const u8 IL_ACT[48] IL_SYM("act") = {
 extern "C" int illusions_input(const Op1fInput* e) OP1F_NAMED("illusions_input");
 static inline int il_input_c(const Op1fInput* e) {
     const u32 where = shown_where;
-    if (e->bytes < (u32)INPUT_LEVEL_4 || !e->mine || where >= (u32)SLOTS) return 0;
+    if (e->bytes < (u32)INPUT_LEVEL_4) return 0;
+    if (note_key(e->key)) {                                           // v0.42: a note key (v0.43: the 24 only)
+        const u32 b = e->key - (u32)KEY_LOW, w = b >> 5, bit = 1u << (b & 31u);
+        if (e->what == (u32)OP1F_UP) {                                // only the ups of the downs taken (any page, the page gone too)
+            if (!(rec_taken[w] & bit)) return 0;
+            rec_taken[w] = rec_taken[w] & ~bit;
+            if (rec_state == (u32)REC_ON && e->key == rec_key) rec_state = REC_STOP;   // the key released: the recording ends
+            return 1;
+        }
+        if (e->what != (u32)OP1F_DOWN && e->what != (u32)OP1F_DOWN_SHIFT) return 0;
+        if (!e->mine || where >= (u32)SLOTS) return 0;
+        if (rec_state != (u32)REC_IDLE) { rec_taken[w] = rec_taken[w] | bit; return 1; }   // under way: taken, ignored
+        if (loop_view != VIEW_SAMPLING || rec_source == (u32)REC_DROP || drop_ticket || drop_asked || importing || !rec_ring) return 0;
+        rec_slot = where; rec_layer = drop_target & 1u; rec_key = e->key; rec_wr = 0; rec_rd = 0; rec_over = 0;
+        quiet[where] = 1;                                             // as a Drop: the sound's voices fade, the layer is rewritten
+        rec_starts = rec_starts + 1u;
+        rec_taken[w] = rec_taken[w] | bit;
+        rec_state = REC_ON;                                           // last: the stage records from its next block
+        return 1;
+    }
+    if (!e->mine || where >= (u32)SLOTS) return 0;
     if (e->what == (u32)OP1F_TURN) {
         if (e->key > 3u) return 0;
         if (loop_view == VIEW_NONE) {                                 // MAIN: the unit's knobs; with shift the pack's
@@ -479,14 +527,15 @@ static inline int il_input_c(const Op1fInput* e) {
             turned_shift[e->key] += e->turn;
             return 1;
         }
-        if (e->shift) { turned_fine[e->key] += e->turn; zoom_knob = e->key; }   // shift: fine (EDIT: a frame a step, zoomed)
+        zoom_knob = e->key;                                           // v0.46 (Krikor): the knob last turned, with or without shift: shift held in EDIT zooms on its point at once
+        if (e->shift) turned_fine[e->key] += e->turn;                 // shift: fine (EDIT: a frame a step, zoomed)
         else turned[e->key] += e->turn;
         return 1;
     }
     const int down = e->what == (u32)OP1F_DOWN || e->what == (u32)OP1F_DOWN_SHIFT;
     if (e->key == (u32)KEY_DROP) {
         if (down) {
-            if (drop_ticket || drop_asked) return 1;                  // one drop at a time
+            if (drop_ticket || drop_asked || rec_state) return 1;     // one drop at a time (v0.42: none while recording)
             drop_slot = where; drop_layer = drop_target & 1u;         // the layer the red click chose (shift: no matter)
             drop_down_at = frame_now;
             quiet[where] = 1;                                         // fade the sound's voices before the unit writes
@@ -513,19 +562,71 @@ static inline int il_input_c(const Op1fInput* e) {
         if (!a) return 0;
         if (a < 0x20u) { if ((a & 15u) != view) { loop_view = (int)(a & 15u); zoom_knob = 4; } }
         else if (a < 0x30u) ui_clicks[a & 15u] = ui_clicks[a & 15u] + 1u;
-        else drop_target = drop_target ^ 1u;
+        else if (a < 0x40u) drop_target = drop_target ^ 1u;
+        else if (rec_state == (u32)REC_IDLE) rec_source = rec_source + 1u >= (u32)REC_SOURCES ? 0u : rec_source + 1u;
         took_down = took_down | bit;
         return 1;
     }
     return 0;
 }
 #include "illusions_keys.h"                                // v0.33: the input function in Blackfin assembly on the unit
+// ---------------------------------------------------------------- v0.42: the listening stage (audio thread)
+// One stage at master_out that listens (its writes are dropped by the base; it keeps nothing of the unit's sound). Idle
+// (source DROP): it returns at once. With EXT or MASTER (SAMPLING open, or a recording under way): each block's largest
+// |sample| for the meter, and while recording the block into the ring, folded by STEREO CUT as a Drop's clip is
+// (L + R) / 2, L or R, at 16 bits, 44,100 a second. MASTER: the block the base hands the stage. EXT: the block where OS
+// 1.7.3 keeps the input the unit's input screen picks (from the pack loopback, as korggu.cpp and ringmod.cpp read it; not a
+// document): 64 frames, L and R interleaved, Q1.31; its kind (0 mic, 1 line, 2 radio, 3 USB, 4 resampling) beside it.
+// Krikor's rule: new audio code in Blackfin assembly: illusions_listen is il_listen_c by hand (illusions_rec_bfin.h,
+// opt/rec42/test_rec42.cpp: the same words and the same ring, in the GNU Blackfin simulator).
+#ifndef IL_INPUT_BLOCK                                    // a computer test points these at words of its own
+#ifdef OP1F_HOST
+static int il_host_input[2 * 64]; static volatile u32 il_host_kind;
+#define IL_INPUT_BLOCK ((const int*)il_host_input)
+#define IL_INPUT_KIND il_host_kind
+#else
+#define IL_INPUT_BLOCK ((const int*)0x119025a0u)
+#define IL_INPUT_KIND (*(const volatile u32*)0x11902e48u)
+#endif
+#endif
+enum { REC_FRAMES = 64, STAGE_LEVEL_6 = 36 };
+static const int* volatile rec_in IL_SYM("rec_in") = IL_INPUT_BLOCK;   // EXT's block (a word, so the simulator's proof can point it)
+static inline void il_listen_c(const Op1fBlock* now) {
+    const u32 src = rec_source;
+    if (!src) return;
+    if (now->bytes < (u32)STAGE_LEVEL_6 || now->frames != (u32)REC_FRAMES) return;
+    short* const ring = rec_ring;
+    if (!ring) return;
+    const int *l, *r; int step;
+    if (src == (u32)REC_EXT) { l = rec_in; r = l + 1; step = 2; }
+    else { l = now->left; r = now->right; step = 1; }
+    const u32 fold = rec_fold, wr = rec_wr;
+    short* d = rec_scratch; u32 keep = 0;
+    if (rec_state == (u32)REC_ON) {
+        if (wr - rec_rd > (u32)(RING - REC_FRAMES)) { rec_over = 1; rec_state = REC_STOP; }   // the frame fell behind: it stops here
+        else { d = ring + (wr & (u32)(RING - 1)); keep = 1; }
+    }
+    int peak = (int)rec_peak;
+    for (int i = 0; i < REC_FRAMES; ++i) {
+        const int a = l[i * step] >> 16, c = r[i * step] >> 16;
+        int v = (a + c) >> 1;
+        if (fold == (u32)FOLD_L) v = a;
+        if (fold == (u32)FOLD_R) v = c;
+        d[i] = (short)v;
+        const int m = v < 0 ? -v : v;
+        if (m > peak) peak = m;
+    }
+    rec_peak = (u32)peak;
+    if (keep) rec_wr = wr + (u32)REC_FRAMES;
+}
+extern "C" void illusions_listen(const Op1fBlock* now) OP1F_NAMED("illusions_listen");
+#include "illusions_rec_bfin.h"                            // v0.42: the stage in Blackfin assembly on the unit
 // ---------------------------------------------------------------- the frame function: layers, imports, files
 static const char LOG_FILE[] = "op1f/illusions.cpp";
 enum { HAVE_NONE = 0, HAVE_OWN = 1 };                    // v0.3: no SOURCE (another sound's sample) any more
 struct Have { u32 kind, id, sound, dropped, done, valid, file; };   // v0.40: file 0 an old .ilm, 1 an ill_ .wav           // what a layer's region holds now (sound, dropped, done: 0)
 static Have have[SLOTS * LAYERS];
-enum { JOB_NONE = 0, JOB_LOAD = 1, JOB_FEED = 3 };
+enum { JOB_NONE = 0, JOB_LOAD = 1, JOB_FEED = 3, JOB_REC = 4 };   // v0.42: JOB_REC, the import of a recording from the ring
 static struct {
     u32 kind, slot, layer, own;                           // own: from a drop here (saved as a file, its id set)
     u32 id, off, total;                                   // load: the file's id, bytes read, its size
@@ -709,6 +810,7 @@ static const IlPresetFile* preset_file(u32 id) {
     return 0;
 }
 
+static void step_rec(void);                                // v0.42 (below)
 static void step_job(void) {
     if (job.kind == JOB_LOAD) {
         u8* r = region(job.slot, job.layer);
@@ -750,6 +852,7 @@ static void step_job(void) {
         job.kind = JOB_NONE; say("");
         return;
     }
+    if (job.kind == JOB_REC) { step_rec(); return; }      // v0.42
     if (job.kind == JOB_FEED) {                           // FEED_FRAME clip frames a frame through the sampling path
         u8* r = region(job.slot, job.layer) + (u32)HEAD;
         // v0.5: one channel always: a mono clip as it is; a stereo clip's L, R, or (L + R) / 2
@@ -768,6 +871,61 @@ static void step_job(void) {
         job.pos += take;
         if (last) finish_import();
         return;
+    }
+}
+
+// v0.42: a recording: the ring's samples as they come, FEED_FRAME at most a frame, through the same sampling path as a
+// Drop's clip (start_import's path, DRIVE, SAMPLE RATE; the stage folded it by STEREO CUT); when the recording has stopped
+// and the ring is empty, the layer finished as a Drop's (a temporary file, the sound told). Stops it when the layer's region
+// is full (CODES_MOST codes). A recording that took no sample (or gave no code) is not kept: the layer reloads what the sound had.
+static u32 rec_most, rec_full, rec_said_starts, rec_loud;   // v0.45: rec_loud, the recording's largest |sample| (the log)            // the ring's fullest this recording; the region filled it
+static int db_of(u32 p);                                    // v0.45 (below)
+static void step_rec(void) {
+    const u32 wr = rec_wr, rd = rec_rd, st = rec_state;   // st first: once it says stop, wr says all there is
+    const u32 have_n = wr - rd;
+    if (have_n > rec_most) rec_most = have_n;
+    u32 take = have_n > (u32)FEED_FRAME ? (u32)FEED_FRAME : have_n;
+    u8* r = region(job.slot, job.layer) + (u32)HEAD;
+    if (take) {
+        const short* ring = rec_ring;
+        const u32 at = rd & (u32)(RING - 1), first = (u32)RING - at < take ? (u32)RING - at : take;
+        for (u32 i = 0; i < first; ++i) folded[i] = ring[at + i];
+        for (u32 i = first; i < take; ++i) folded[i] = ring[i - first];
+        const int n = il_imp_feed(&imp[0], folded, 1, (int)take, codes[0]);
+        for (int i = 0; i < n && job.out < (u32)CODES_MOST; ++i) r[job.out++] = codes[0][i];
+        job.pos += take; job.frames = job.pos;
+        rec_rd = rd + take;
+        if (job.out >= (u32)CODES_MOST && rec_state == (u32)REC_ON) { rec_full = 1; rec_state = REC_STOP; }   // the region is full
+    }
+    if (st != (u32)REC_STOP || rec_rd != rec_wr) return;
+    const u32 slot = job.slot, layer = job.layer;
+    if (job.pos && job.out < (u32)CODES_MOST) { const int n = il_imp_finish(&imp[0], codes[0]); for (int i = 0; i < n && job.out < (u32)CODES_MOST; ++i) r[job.out++] = codes[0][i]; }
+    const u32 t10 = il_udiv(job.pos, 4410u);
+    { const u32 p = rec_peak; if (p > rec_loud) rec_loud = p; }   // the last blocks
+    op1f_log(3, LOG_FILE, __LINE__, "illusions: recording into synth %u layer %u ended: %u samples (%u.%u s), %u codes; its level at most %u of 32767 (%d dB, 0 = full scale, -60 = silence or under); the ring held %u of %u at most%s%s",
+             slot + 1u, layer + 1u, job.pos, il_udiv(t10, 10u), t10 - 10u * il_udiv(t10, 10u), job.out, rec_loud, db_of(rec_loud), rec_most, (u32)RING,
+             rec_over ? "; the import fell behind and the ring filled: stopped there" : "", rec_full ? "; the layer's region is full: stopped there" : "");
+    if (job.pos == 0u || job.out == 0u) {                  // nothing recorded: the sound's own layer comes back
+        have[slot * 2u + layer].valid = 0; layer_off(slot * 2u + layer); quiet[slot] = 0;
+        job.kind = JOB_NONE; say("");
+        op1f_log(3, LOG_FILE, __LINE__, "illusions: the recording gave no sample: not kept, synth %u layer %u as it was", slot + 1u, layer + 1u);
+    } else finish_import();
+    rec_state = REC_IDLE;                                 // last: a new recording may start
+}
+static const char* ext_kind_text(u32 k) {                  // OS 1.7.3's input kind (the pack loopback): what the page shows
+    return k == 0u ? "mic" : k == 1u ? "line" : k == 2u ? "radio" : k == 3u ? "usb" : k == 4u ? "resamp" : "?";
+}
+static void watch_rec(void) {
+    if (rec_starts != rec_said_starts && rec_state != (u32)REC_IDLE && job.kind != JOB_REC) {
+        rec_said_starts = rec_starts;
+        if (job.kind != JOB_NONE) { have[job.slot * 2u + job.layer].valid = 0; job.kind = JOB_NONE; }   // the recording goes first
+        Have to; to.kind = HAVE_OWN; to.id = 0; to.sound = to.dropped = to.done = 0; to.valid = 1; to.file = 1;
+        start_import(rec_slot & 7u, rec_layer & 1u, 0, 0, 0, 1, &to);
+        job.kind = JOB_REC; rec_most = 0; rec_full = 0; rec_loud = 0;
+        const u32 src = rec_source;
+        if (src == (u32)REC_EXT) op1f_log(3, LOG_FILE, __LINE__, "illusions: recording into synth %u layer %u from EXT (%s, kind %u), STEREO CUT %u", rec_slot + 1u, rec_layer + 1u, ext_kind_text(IL_INPUT_KIND), IL_INPUT_KIND, rec_fold);
+        else op1f_log(3, LOG_FILE, __LINE__, "illusions: recording into synth %u layer %u from MASTER (after the master effect), STEREO CUT %u", rec_slot + 1u, rec_layer + 1u, rec_fold);
+        say("recording");
     }
 }
 
@@ -816,7 +974,7 @@ static void watch_drop(void) {
 
 // One wish a frame is looked at and, when it differs from what the region holds, a job started (the shown sound first).
 static void look_for_work(u32 riding) {
-    if (job.kind != JOB_NONE || drop_ticket) return;
+    if (job.kind != JOB_NONE || drop_ticket || rec_state != (u32)REC_IDLE) return;
     const u32 first = shown_where < (u32)SLOTS ? shown_where : 0u;
     for (u32 n = 0; n < (u32)SLOTS; ++n) {
         const u32 slot = (first + n) & 7u;
@@ -1000,8 +1158,9 @@ static void centred_on(void* canvas, u32 k, int y, const char* text, unsigned co
     ptext(canvas, x, y, text, colour, scale);
 }
 // v0.30 (Krikor): a 6x9 face, only the characters used ("12DROPVELM"), each row 6 bits, the left pixel the highest
-static const char F69_CH[] = "12DROPVELM";
-static const unsigned char F69[10][9] = {
+// v0.43 (Krikor): XTICNAUSB added, for the sampling source in the same face as VEL L D M; v0.44: 0, 3-9, '.', '%' for the clock's time
+static const char F69_CH[] = "12DROPVELMXTICNAUSB03456789.%";
+static const unsigned char F69[29][9] = {
     {12, 20, 4, 4, 4, 4, 4, 4, 31},
     {30, 33, 1, 1, 2, 4, 8, 16, 63},
     {60, 34, 33, 33, 33, 33, 33, 34, 60},
@@ -1011,12 +1170,31 @@ static const unsigned char F69[10][9] = {
     {33, 33, 33, 33, 33, 33, 18, 18, 12},
     {63, 32, 32, 32, 62, 32, 32, 32, 63},
     {32, 32, 32, 32, 32, 32, 32, 32, 63},
-    {33, 51, 45, 45, 33, 33, 33, 33, 33}};
-static unsigned short f69_buf[9 * 64];
+    {33, 51, 45, 45, 33, 33, 33, 33, 33},
+    {33, 33, 18, 12, 12, 12, 18, 33, 33},                  // X
+    {63, 8, 8, 8, 8, 8, 8, 8, 8},                          // T
+    {28, 8, 8, 8, 8, 8, 8, 8, 28},                         // I
+    {30, 33, 32, 32, 32, 32, 32, 33, 30},                  // C
+    {33, 49, 41, 41, 37, 37, 35, 33, 33},                  // N
+    {12, 18, 33, 33, 33, 63, 33, 33, 33},                  // A
+    {33, 33, 33, 33, 33, 33, 33, 33, 30},                  // U
+    {30, 33, 32, 32, 30, 1, 1, 33, 30},                    // S
+    {62, 33, 33, 33, 62, 33, 33, 33, 62},                  // B
+    {30, 33, 33, 33, 33, 33, 33, 33, 30},                  // 0
+    {30, 33, 1, 1, 14, 1, 1, 33, 30},                      // 3
+    {2, 6, 10, 18, 34, 63, 2, 2, 2},                       // 4
+    {63, 32, 32, 62, 1, 1, 1, 33, 30},                     // 5
+    {30, 33, 32, 32, 62, 33, 33, 33, 30},                  // 6
+    {63, 1, 1, 2, 4, 8, 8, 8, 8},                          // 7
+    {30, 33, 33, 33, 30, 33, 33, 33, 30},                  // 8
+    {30, 33, 33, 33, 31, 1, 1, 33, 30},                    // 9
+    {0, 0, 0, 0, 0, 0, 0, 12, 12},                         // .
+    {48, 49, 2, 4, 8, 16, 35, 3, 0}};                      // %
+static unsigned short f69_buf[9 * 80];
 // flat (upright 0) or upright (1: read from bottom to top, its last row at y - 1)
 static void ptext69(void* canvas, int x, int y, const char* text, unsigned colour, int upright) {
     u32 n = 0, k = 0x6939u ^ (u32)upright;
-    while (text[n] && n < 9u) { k = (k ^ (u32)(unsigned char)text[n]) * 16777619u; ++n; }
+    while (text[n] && n < 11u) { k = (k ^ (u32)(unsigned char)text[n]) * 16777619u; ++n; }   // v0.43: 11 (was 9)
     if (!n) return;
     const int len = 7 * (int)n - 1, w = upright ? 9 : len, h = upright ? len : 9, y0 = upright ? y - len : y;
     pg_take(x, y0, w, h, colour ^ k, 0x6939u);
@@ -1520,6 +1698,60 @@ static void paint_keys(void* canvas, int y, const int* m, u32 where, int can = 1
     }
     paint_vlabel(canvas, y, m, where);
 }
+// v0.42 (Krikor, PLAN_v042 rounds 2-4): on SAMPLING with EXT or MASTER, and while a Drop or a recording is imported there,
+// the strip under the waves shows (Claude's layout, not Krikor's) the source ("drop", "ext" and the input's kind, "master";
+// on red while recording), the meter M1 (with EXT / MASTER: -36..+9 dB, 4 px a dB, the stage's peak + DRIVE, red past
+// 0, the analog stages' clip point, a white tick there) and a little clock: while recording its hand turns once a second
+// with the seconds held beside it; during a Drop's import the hand shows the part done, with the percent.
+static const unsigned METER_ON = OP1F_COLOUR(0xd0, 0xd1, 0xd2), METER_BACK = OP1F_COLOUR(0x2a, 0x2a, 0x2e);
+enum { MT_W = 180, MT_X = 240 - MT_W / 2,                // v0.43 (Krikor): the meter centred on the screen
+       MT_LOW = -36, MT_HIGH = 9, MT_PX = 4, MT_ZERO = -MT_LOW * MT_PX, CK_X = KB_X + KBW + 8 };   // v0.44 (Krikor): the clock where VEL L D M is
+static const signed char DIAL[40][2] = {{0,3},{0,4},{0,5},{0,6},{0,7},{1,1},{1,2},{1,3},{1,7},{1,8},{1,9},{2,1},{2,9},{3,0},{3,1},{3,9},{3,10},{4,0},{4,10},{5,0},
+    {5,10},{6,0},{6,10},{7,0},{7,1},{7,9},{7,10},{8,1},{8,9},{9,1},{9,2},{9,3},{9,7},{9,8},{9,9},{10,3},{10,4},{10,5},{10,6},{10,7}};
+static const signed char HAND[12][4][2] = {{{5,4},{5,3},{5,2},{5,1}}, {{6,4},{6,3},{6,2},{7,2}}, {{6,4},{7,4},{8,3},{8,3}}, {{6,5},{7,5},{8,5},{9,5}},
+    {{6,6},{7,6},{8,6},{8,7}}, {{6,6},{6,7},{6,8},{7,8}}, {{5,6},{5,7},{5,8},{5,9}}, {{4,6},{4,7},{3,8},{3,8}}, {{4,6},{3,6},{2,7},{2,7}},
+    {{4,5},{3,5},{2,5},{1,5}}, {{4,4},{3,4},{2,3},{2,3}}, {{4,4},{4,3},{3,2},{3,2}}};
+static int rec_row_on(u32 where) {                         // the strip shows the sampling row (SAMPLING only)
+    if (loop_view != VIEW_SAMPLING) return 0;
+    if (rec_source != (u32)REC_DROP || (rec_state != (u32)REC_IDLE && (rec_slot & 7u) == where)) return 1;
+    return (job.kind == JOB_FEED || job.kind == JOB_REC) && job.own && job.slot == where;
+}
+static void paint_vlabel(void* canvas, int y, const int* m, u32 where);
+static void paint_rec(void* canvas, int y, const int* m, u32 where) {
+    item(IT_KEYS);
+    const u32 src = rec_source;
+    const int recording = rec_state != (u32)REC_IDLE && (rec_slot & 7u) == where;
+    const int dropping = !recording && job.kind == JOB_FEED && job.own && job.slot == where && job.frames;
+    char t[24]; u32 n = 0;
+    for (const char* c = src == (u32)REC_EXT ? "EXT " : src == (u32)REC_MASTER ? "MASTER" : "DROP"; *c; ++c) t[n++] = *c;
+    if (src == (u32)REC_EXT) for (const char* c = ext_kind_text(IL_INPUT_KIND); *c && n < 10u; ++c) t[n++] = (char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+    t[n] = 0;                                                // v0.43 (Krikor): VEL L D M's face, at the left as VEL L D M at the right
+    pg_outline = 0; ptext69(canvas, KB_X, y + 1, t, recording ? KNOB_COLOUR[3] : WHITE, 0); pg_outline = 1;
+    if (src != (u32)REC_DROP) {
+        const int drive = il_clamp(m[M_DRIVE], -IL_KNOB_LEAST, IL_KNOB_MOST);
+        const int lv = meter_db <= -60 ? MT_LOW : il_clamp(meter_db + drive, MT_LOW, MT_HIGH), px = (lv - MT_LOW) * MT_PX;
+        pbox(canvas, MT_X, y + 2, MT_W, 7, METER_BACK);
+        pbox(canvas, MT_X, y + 2, px < MT_ZERO ? px : MT_ZERO, 7, METER_ON);
+        if (px > MT_ZERO) pbox(canvas, MT_X + MT_ZERO, y + 2, px - MT_ZERO, 7, KNOB_COLOUR[3]);
+        pbox(canvas, MT_X + MT_ZERO, y, 1, 11, WHITE);       // the clip point
+    }
+    const unsigned dc = recording ? KNOB_COLOUR[3] : dropping ? WHITE : GREY;
+    item(IT_VEL);                                            // v0.44 (Krikor): the clock and its time in VEL L D M's place and face
+    for (int i = 0; i < 40; ++i) pbox(canvas, CK_X + DIAL[i][0], y + DIAL[i][1], 1, 1, dc);
+    u32 hand = 0; t[0] = 0;
+    if (recording) {
+        const u32 wr = rec_wr; hand = il_udiv(wr, 3675u); hand -= 12u * il_udiv(hand, 12u);   // 12 steps a second
+        const u32 t10 = il_udiv(wr, 4410u), s = il_udiv(t10, 10u);
+        n = put_int(t, (int)s); t[n++] = '.'; t[n++] = (char)('0' + (t10 - 10u * s)); t[n++] = 'S'; t[n] = 0;
+    } else if (dropping) {
+        const u32 pc = il_udiv(job.pos * 100u, job.frames); hand = il_udiv(pc * 12u, 100u); if (hand > 11u) hand = 11u;
+        n = put_int(t, (int)pc); t[n++] = '%'; t[n] = 0;
+    }
+    pbox(canvas, CK_X + 5, y + 5, 1, 1, dc);
+    for (int i = 0; i < 4; ++i) pbox(canvas, CK_X + HAND[hand][i][0], y + HAND[hand][i][1], 1, 1, dc);
+    if (t[0]) { pg_outline = 0; ptext69(canvas, CK_X + 15, y + 1, t, WHITE, 0); pg_outline = 1; }
+    (void)m;
+}
 // v0.23 (Krikor) VEL: on a vel page the strip is the velocity axis, 0..127 left to right, 3 px a velocity (x 4..387 of the
 // 392). vel mix: each velocity in the colour of the layer it plays (zone 1 light lilac, zone 2 deeper, between them the
 // blend); vel det / vel mod: light where the amount is 0, deeper where it is whole. Over the fade the ramp as keymap's (its height: layer 2's share; the curve for det / mod). The split in the blue knob's
@@ -1612,6 +1844,7 @@ static void paint(void* canvas, u32 where, u32 how, u32 shift) {
     if (lay_frames[where * 2u + 1u] == 0u) {                 // v0.10: layer 2 plays layer 1's sample: layer 1 taller, layer 2 a line
         paint_layer(canvas, where, 0, WAVE1_Y, WAVE_TALL, m, dl == 0u ? z : 4u);
         if (view == (u32)VIEW_VEL) paint_vel(canvas, KEYS_Y, m, where);   // v0.23: det / mod work without layer 2
+        else if (rec_row_on(where)) paint_rec(canvas, KEYS_Y, m, where);   // v0.42
         else paint_keys(canvas, KEYS_Y, m, where, 0);        // v0.28 (Krikor): the keyboard always there, dimmed without layer 2
         { item(IT_TEXT1); const int tg = dl == 1u; pg_outline = 0;   // layer 2's number left of the keyboard
           if (tg) { pbox(canvas, 3, KEYS_Y, 10, 11, WHITE); ptext69(canvas, 5, KEYS_Y + 1, "2", INK, 0); ptext69(canvas, 15, KEYS_Y + 1, "DROP", WHITE, 0); }   // v0.30 (Krikor): 6x9
@@ -1621,6 +1854,7 @@ static void paint(void* canvas, u32 where, u32 how, u32 shift) {
         paint_layer(canvas, where, 0, WAVE1_Y, WAVE_H, m, dl == 0u ? z : 4u);
         paint_layer(canvas, where, 1, WAVE2_Y, WAVE_H, m, dl == 1u ? z : 4u);
         if (view == (u32)VIEW_VEL) paint_vel(canvas, KEYS_Y, m, where);   // v0.23
+        else if (rec_row_on(where)) paint_rec(canvas, KEYS_Y, m, where);   // v0.42
         else paint_keys(canvas, KEYS_Y, m, where);           // v0.21 (v0.22: where, for the lit keys)
     }
     paint_tabs(canvas, m);                                   // v0.23
@@ -1765,7 +1999,10 @@ static void paint(void* canvas, u32 where, u32 how, u32 shift) {
     const char* help = 0;
     if (status_up) {}
     else if (armed) centred(canvas, 240, HELP_Y, dl ? "shift + red click again: erase layer 2" : "shift + red click again: erase layer 1", KNOB_COLOUR[3], 1);
-    else if (view == (u32)VIEW_SAMPLING) help = "sampling: for the next drop  red: drop layer  shift+blue: main";   // grey: the path (v0.33b)
+    else if (view == (u32)VIEW_SAMPLING)                  // grey: the path (v0.33b); v0.42: the grey click the source (while
+                                                          // recording the status line says "recording" over it)
+        help = rec_source == (u32)REC_DROP ? "sampling from drop  grey: source  red: drop layer  shift+blue: main"
+                                           : "hold a key to record  grey: source  red: drop layer  shift+blue: main";
     else if (view == (u32)VIEW_EDIT) help = dl ? "edit 2  shift+turn: fine  blue: loop on/off  ochre: sound  shift+ochre: main" : "edit 1  shift+turn: fine  blue: loop on/off  ochre: sound  shift+ochre: main";
     else if (view == (u32)VIEW_SOUND) help = dl ? "sound 2  shift+tune: cents  blue: loop on/off  ochre: edit  shift+ochre: main" : "sound 1  shift+tune: cents  blue: loop on/off  ochre: edit  shift+ochre: main";
     else if (view == (u32)VIEW_KEYMAP) {                  // v0.21 (v0.33: ochre the modulation, grey the next page)
@@ -2020,6 +2257,9 @@ static u32 page_sig(u32 where, u32 how, u32 shift) {
         for (u32 pg = (u32)KP_MIX; pg < (u32)KPAGES; ++pg) { int o = 0; op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, vm(pg, VF_ON), &o); von |= o != 0; }
         if (von) for (u32 i = 0; i < 8u; ++i) k = sig_mix(k, lit_vel[where & 7u][i]); }
     for (u32 i = 0; i < sizeof status && status[i]; ++i) k = sig_mix(k, (u32)(unsigned char)status[i]);
+    k = sig_mix(k, rec_source); k = sig_mix(k, rec_state); k = sig_mix(k, rec_slot);   // v0.42: the sampling row
+    if (rec_state) k = sig_mix(k, rec_wr);
+    if (rec_source) { k = sig_mix(k, (u32)meter_db); if (rec_source == (u32)REC_EXT) k = sig_mix(k, IL_INPUT_KIND); }
     return k;
 }
 
@@ -2628,6 +2868,28 @@ static void files_frame(const Op1fFrame* now) {
     else if (fl_note_dirty && !fl_erase) files_write_note();   // v0.41: one small write a frame
 }
 
+// v0.42: each frame: off SAMPLING (or the page gone) with nothing recording, the source goes back to DROP (Krikor, round 4);
+// the STEREO CUT the stage folds by (the shown sound's, until a recording starts); the meter (M1, Krikor round 3: approximate,
+// mainly to see digital clipping): the stage's largest |sample| since the last frame in dB of the unit's full scale, held and
+// falling 1 dB a frame; the page adds DRIVE to it, its 0 the analog stages' clip point (LINE's 0, v0.33e).
+static const unsigned short DB_AT[61] = {
+    32767, 29205, 26029, 23198, 20675, 18427, 16423, 14637, 13045, 11627, 10362, 9235, 8231, 7336, 6538, 5827, 5193, 4629, 4125, 3677,
+    3277, 2920, 2603, 2320, 2068, 1843, 1642, 1464, 1305, 1163, 1036, 924, 823, 734, 654, 583, 519, 463, 413, 368,
+    328, 292, 260, 232, 207, 184, 164, 146, 130, 116, 104, 92, 82, 73, 65, 58, 52, 46, 41, 37, 33};   // 32768 x 10^(-d / 20), d 0..60 (d 0: 32767, the full scale)
+static int db_of(u32 p) { int d = 0; while (d < 60 && p < DB_AT[d]) ++d; return -d; }
+static void rec_frame(u32 where) {
+    if (rec_state == (u32)REC_IDLE) {
+        if (loop_view != VIEW_SAMPLING || where >= (u32)SLOTS) { if (rec_source != (u32)REC_DROP) rec_source = REC_DROP; }
+        else { int f = FOLD_MIX; op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, M_FOLD, &f); rec_fold = (u32)il_clamp(f, FOLD_MIX, FOLD_R); }
+    }
+    if (rec_source != (u32)REC_DROP) {
+        const u32 p = rec_peak; rec_peak = 0;
+        if (rec_state != (u32)REC_IDLE && job.kind == JOB_REC && p > rec_loud) rec_loud = p;   // v0.45 (Krikor): for the log
+        const int d = db_of(p);
+        meter_db = d >= meter_db ? d : meter_db - 1 < -60 ? -60 : meter_db - 1;
+    } else meter_db = -60;
+}
+
 extern "C" void illusions_frame(const Op1fFrame* now) OP1F_NAMED("illusions_frame");
 extern "C" void illusions_frame(const Op1fFrame* now) {
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
@@ -2639,15 +2901,19 @@ extern "C" void illusions_frame(const Op1fFrame* now) {
     }
     if (!pool) {
         u8* m = (u8*)op1f_memory(&op1f_card_illusions, ASK_MEMORY);
-        if (m) { pool = m; op1f_log(3, LOG_FILE, __LINE__, "illusions: %u layers of %u bytes ready (marks %u %u %u)", (u32)(SLOTS * LAYERS), (u32)REGION, op1f_sample_1, op1f_more_1, op1f_read_part_1); }
+        if (m) { pool = m; rec_ring = (short*)(m + (u32)(SLOTS * LAYERS) * (u32)REGION);   // v0.42: the ring past the layers
+                 op1f_log(3, LOG_FILE, __LINE__, "illusions: %u layers of %u bytes ready, the recording ring of %u bytes (marks %u %u %u)", (u32)(SLOTS * LAYERS), (u32)REGION, (u32)RING_BYTES, op1f_sample_1, op1f_more_1, op1f_read_part_1); }
         else if (frame_count > 600u && !said_memory) { said_memory = 1; op1f_log(2, LOG_FILE, __LINE__, "illusions: no working memory for the layers yet"); }
     }
     const u32 where = shown_where;
     watch_drop_keys();
+    rec_frame(where);                                      // v0.42: the source back to DROP off SAMPLING, STEREO CUT, the meter
     if (!now->disk) apply_presets(op1f_riding(&op1f_card_illusions, ASK_ENGINE));   // v0.20: before the layers' loads
     if (pool && !now->disk) {
         watch_drop();
+        watch_rec();                                       // v0.42
         step_job();
+        importing = job.kind == JOB_FEED ? 1u : 0u;
         look_for_work(op1f_riding(&op1f_card_illusions, ASK_ENGINE));
         files_frame(now);                                  // v0.40: copies, saves, erases of the layer files
     } else if (now->disk && !said_files) { said_files = 1; say("disk mode: layers wait"); }

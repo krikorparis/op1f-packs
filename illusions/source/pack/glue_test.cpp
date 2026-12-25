@@ -35,7 +35,7 @@ static unsigned test_screen = 77, test_disk;          // v0.40
 static std::vector<short> buf[8]; static unsigned buf_stereo[8], buf_dropped[8], buf_done[8];
 static std::vector<short> lifted; static unsigned lifted_stereo;
 static int pending_ticket = 0, ticket_next = 1, pending_slot = -1, frames_until = 0, unit_stalls = 0;
-static std::vector<unsigned char> memory_block(16 * 401408 + 64);
+static std::vector<unsigned char> memory_block(16 * 401408 + 32768 + 64);
 static unsigned riding = 0;
 static unsigned short fb[224][480];
 static int read_budget;
@@ -220,6 +220,12 @@ int main() {
     turn(2, 1024, 1);
     frame(1); ppm("page_loop_zoom.ppm");
     CHECK(pos_of(mores[0], 0, F_LSTART) == before_fine + 1u && zoom_knob == 2, "shift + grey: loop start 1 one frame on (no snap, zoomed): %u", pos_of(mores[0], 0, F_LSTART));
+    turn(3, 1024); frame(1);                             // v0.46 (Krikor): a turn without shift is remembered: shift then zooms on that point at once
+    CHECK(zoom_knob == 3, "v0.46: red turned without shift in EDIT: shift held zooms on loop end 1 (zoom_knob %u)", zoom_knob);
+    { const u32 s0 = pos_of(mores[0], 0, F_START); turn(0, 1024); frame(); turn(0, -1024); frame(1); ppm("page_start_zoom_v046.ppm");
+      CHECK(zoom_knob == 0 && pos_of(mores[0], 0, F_START) == s0, "v0.46: blue turned without shift: shift held zooms on start 1 (zoom_knob %u, start back at %u)", zoom_knob, s0); }
+    turn(1, 1024); turn(1, -1024); frame(1);
+    CHECK(zoom_knob == 1, "v0.46: ochre turned without shift: shift held zooms on end 1 (zoom_knob %u)", zoom_knob);
     click(CLICK_BLUE); frame();
     CHECK(mores[0][mi(0, F_LOOP)] == 1 && mores[0][mi(1, F_LOOP)] == 0, "v0.33: a blue click in EDIT turns the drop layer's loop on (layer 1's; layer 2's untouched)");
     mores[0][mi(0, F_LSTART)] = 10; mores[0][mi(0, F_LSTART) + 1] = 0; mores[0][mi(0, F_LEND)] = 40; mores[0][mi(0, F_LEND) + 1] = 255; frame(); ppm("page_loop.ppm");

@@ -14,7 +14,7 @@ static std::map<std::string, std::vector<unsigned char>> files;
 static std::vector<short> buf[8]; static unsigned buf_stereo[8], buf_dropped[8], buf_done[8];
 static std::vector<short> lifted; static unsigned lifted_stereo;
 static int pending_ticket = 0, ticket_next = 1, pending_slot = -1, frames_until = 0, unit_stalls = 0;
-static std::vector<unsigned char> memory_block(16 * 401408 + 64);
+static std::vector<unsigned char> memory_block(16 * 401408 + 32768 + 64);
 static unsigned riding = 0;
 static int read_budget;
 extern "C" {

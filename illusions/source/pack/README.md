@@ -1,6 +1,77 @@
-# illusions v0.41: an Ensoniq Mirage voice as an OP-1 Field synth engine
+# illusions v0.46: an Ensoniq Mirage voice as an OP-1 Field synth engine
 
 From the Illusions plugin. Open-field level 9/10 engine, base 65 or later (more values, sample drops, `op1f_read_part`).
+
+## v0.46 (2026-12-25, Krikor): on EDIT, holding shift zooms at once on the point of the knob last touched (START, END, LOOP START,
+LOOP END), without turning it again. The input function (il_input_c and its assembly in illusions_keys.h) sets zoom_knob on
+every turn off MAIN, with or without shift (before: only with shift); a page change still clears it; the zoom is drawn only on
+EDIT with shift held. glue_test: 3 new checks. Checks: glue all passed (+ sanitizers), files 42/42, test_held 0 px (1,469 frames),
+dsp ok, test_rec 54/54, keys42 0 differences, rec42 unchanged. Recipe version 46. v0.45: archive/v0.45_2026-12-25/.
+
+## v0.45 (2026-12-25, Krikor): each recording's "ended" log line gives its level: the largest |sample| of 32767 and in dB
+(0 full scale, -60 silence or under), to see which recordings got sound with the input mute button on. test_rec 54/54, other
+checks as v0.44. Pack 757524 B, version 45, sha256 c5cb46a2.... Not tested on the unit. v0.44: archive/v0.44_2026-12-25/.
+
+## v0.44 (2026-12-25, Krikor): on SAMPLING with EXT or MASTER (and during a Drop's import there) the clock and its time
+take VEL L D M's place, the time in VEL L D M's 6x9 face (the face gets 0, 3-9, '.', '%'; seconds shown "0.6S"); the meter
+alone in the middle. Checks: glue, files 42, test_held 0 px, dsp, test_rec 53/53, keys42 / rec42 0 differences. Pack 756,888 B,
+version 44, sha256 33145d77.... Pictures ../../graphics/v044/. Not tested on the unit. v0.43: archive/v0.43_2026-12-25/.
+
+## v0.43 (2026-12-25, Krikor, PLAN_v042 round 6 and his message of 2026-12-25)
+- Only the 24 note keys start a recording (v0.42 took every key 13..53 but shift: Claude's error); other keys go to the unit.
+- SAMPLING's strip: the source in VEL L D M's 6x9 face, uppercase, at the left (red while recording), no box; the face
+  gets X T I C N A U S B; the meter centred on the screen (x 150..330), the clock after it.
+- Checks: glue, files 42, test_held 0 px (1,469 frames), dsp, test_rec 53/53 (new: no other key records, each note key does),
+  keys42 0 differences in the simulator, rec42 unchanged. Pack 756,824 B, version 43, sha256 663ee5ff...8fe5. Pictures
+  ../../graphics/v043/. Not tested on the unit. v0.42: archive/v0.42_2026-12-24/.
+
+## v0.42 (2026-12-24): sampling from DROP / EXT / MASTER while a key is held (Krikor, docs/PLAN_v042_sampling_input.md rounds 2-5)
+Krikor's decisions (his words are quoted in the plan): SAMPLING's grey click turns the source DROP -> EXT -> MASTER, DROP the
+start, back to DROP when SAMPLING is left; EXT = whatever the unit's input menu picks, the page shows it; MASTER = what is
+heard, after the master effect; recording only on SAMPLING with EXT or MASTER, as long as the key is held, stopped by its
+release (as the OP-1's sampler); imported while recording (buffer B); then the layer is as after a Drop (STEREO CUT, path,
+DRIVE, SAMPLE RATE; C4 plays it at its own pitch, no root); a meter M1, approximate, mainly to see digital clipping; a little
+clock while sampling, also during a Drop's import.
+How it is built (Claude's proposals and choices, not Krikor's decisions):
+- A listening stage at master_out (recipe ask 5, 2000 cycles declared; measured in the GNU Blackfin simulator: 962 cycles
+  at most a recording block, 38 idle). DROP: returns at once. EXT / MASTER: each block's peak for the meter; recording: the
+  block folded by STEREO CUT ((L + R) / 2, L, R, 16 bits) into a ring of 16,384 samples (32 KB, added to the memory ask:
+  6,455,296 B). MASTER: the stage's block. EXT: OS 1.7.3's input block at 0x119025a0 (kind at 0x11902e48), from the pack
+  loopback as korggu.cpp / ringmod.cpp read it (not a document); read through a word (rec_in) so the simulator can point it.
+  All kinds are read (Krikor: "anything"); Korggu / The Ring take only mic and line, The Ring's EXT stopped with the radio
+  (MF102 PROGRESS 440, cause not found): radio / USB / resampling not tested.
+- The stage by hand in Blackfin assembly (illusions_rec_bfin.h; proof opt/rec42: 6,000 trials 0 differences, registers kept,
+  5 planted faults all seen); il_listen_c is its C.
+- Keys 13..53 but shift (38): on SAMPLING with EXT / MASTER, a down starts the recording into the drop layer and is taken
+  (it plays no note); other keys while recording are taken and ignored; only the ups of downs taken are taken (rec_taken),
+  also with the page gone. The held key's up stops it. The input function's assembly (illusions_keys.h) changed with its C;
+  proof opt/keys42 (172,064 trials 0 differences, registers kept, 4 planted faults seen). opt/keys33 no longer builds (since
+  v0.40: op1f_read / op1f_list / op1f_remove not stubbed; found now).
+- Refused: a Drop while recording (taken, nothing asked); a recording while a Drop is asked or imported (the key plays as
+  usual); the grey click does not turn the source while recording.
+- The slot's voices fade while recording, as during a Drop (quiet): with MASTER, the recording does not hold this slot's
+  own illusions sound.
+- The frame imports the ring as it fills (FEED_FRAME 2048 at most a frame; ~735 a frame at 60 frames a second): the same
+  chain as a Drop's (il_imp_feed, then il_imp_finish), then finish_import (a temporary WAV file, the sound told). The ring
+  full (the frame fell behind): the recording stops there, the part taken is kept, logged. The layer's region full (400,128
+  codes: 12.0 s at the fastest SAMPLE RATE, 39.6 s at the slowest): stops there, the key still held. A key tapped with no
+  block recorded: nothing kept, the sound's layer reloads. Each recording logs its length, codes and the ring's fullest.
+- The page (Claude's layout): on SAMPLING with EXT / MASTER, and during a Drop's or a recording's import there, the strip under
+  the waves shows the source ("drop", "ext mic/line/radio/usb/resamp", "master"; on red while recording), the meter (-36..+9
+  dB, 4 px a dB: the peak in dB of full scale + DRIVE, red past 0 = LINE 0's analog clip point, a white tick there; the same
+  scale for MIC / COMP / LINE) and a clock (its hand turns once a second with the seconds held, or shows a Drop's import with
+  the percent). The status line says "recording". Help lines: "sampling from drop  grey: source ...", "hold a key to record
+  grey: source ...". Pictures: ../../graphics/v042/.
+- Recipe version 42 (about: a v0.42 sentence); card rewritten (5 asks, the stage, memory 6,455,296). Render and the sound of
+  existing sounds unchanged. Build command: illusions_rec_bfin.h added to its file list.
+Checks (VM ~/of40: open-field-main 0.58 + BLACKFIN/tc; crush ok; v0.41 rebuilt byte for byte first, 7aebe8b0...): glue ok +
+sanitizers; files_test 42/42 (+ sanitizers); test_held 0 px (1,469 frames, v0.42 states added: sources, meter, recording,
+a Drop's clock); dsp_test_v4 ok; test_rec 51/51 (+ sanitizers): EXT mono and MASTER stereo (L + R, L, R) give the same
+codes as the same audio dropped, keys, source click, back to DROP, Drop refused, ring full, region full, tap, no recording
+during a Drop's import, the meter; keys42, rec42 in the simulator; Blackfin -Wall -Werror clean; same wants as v0.41.
+Pack 756,784 B (+9,968), version 42, sha256 339e022340a64223f1032233a7a1b37bb20c802fd3714649df33773422e6fa33. Not tested on the
+unit. The frame's import cost while recording is worked out from v0.33h's measure (3.1-3.56 M simulator cycles per 2048
+samples: ~1.1-1.3 M a frame), not measured again.
 
 ## v0.41 (2026-12-24): two layer folders, a count note, numbers never given twice (Krikor, PLAN_v040 round 12)
 - Folders (Krikor): 3 in the card, all shown: 0 illusions, 1 illusions_2, 2 illusionstemp (v0.40's illusions_3..illusions_7

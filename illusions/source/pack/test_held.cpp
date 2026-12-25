@@ -209,6 +209,30 @@ int main(int argc, char** argv) {
         }
         mores[0][M_KEYS] = 0; hold("keys off again", 4, 0);
     }
+    {   // v0.42: SAMPLING's sources, the meter, a recording (its clock), a Drop's import there (its clock), held as they change
+        static int Lb[64], Rb[64];
+        auto blk = [&](int level) { for (int i = 0; i < 64; ++i) { const int v = (int)(level * sin((fno * 64 + i) * 0.05)); Lb[i] = Rb[i] = v * 65536; il_host_input[2 * i] = il_host_input[2 * i + 1] = v * 65536; }
+            Op1fBlock k = {}; k.bytes = 36; k.frames = 64; k.left = Lb; k.right = Rb; illusions_listen(&k); };
+        auto feed = [&](const char* what, int frames, int level) { for (int i = 0; i < frames; ++i) { for (int k = 0; k < 11; ++k) blk(level); run_frame(); bad += diff_ref(what); } };
+        click(CLICK_BLUE, 1); hold("v42 SAMPLING (DROP)", 4, 0); save("v44_drop.bin", (fno - 1) & 1u);
+        click(CLICK_GREY, 0); feed("v42 EXT, the meter", 8, 6000); save("v44_ext_meter.bin", (fno - 1) & 1u);
+        feed("v42 EXT, loud", 6, 32767); save("v44_ext_hot.bin", (fno - 1) & 1u);
+        il_host_kind = 1; feed("v42 EXT, line", 4, 6000); il_host_kind = 0;
+        key(30, OP1F_DOWN); feed("v42 recording", 40, 12000); save("v44_recording.bin", (fno - 1) & 1u);
+        shift_now = 1; feed("v42 recording, shift", 3, 12000); shift_now = 0;
+        key(30, OP1F_UP); feed("v42 the recording ends", 20, 12000); save("v44_recorded.bin", (fno - 1) & 1u);
+        click(CLICK_GREY, 0); feed("v42 MASTER", 6, 4000); save("v44_master.bin", (fno - 1) & 1u);
+        click(CLICK_GREY, 0); hold("v42 DROP again", 4, 0);
+        lifted = b; lifted_stereo = 0; key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP);
+        int n = 0, saved = 0;
+        while ((job.kind != JOB_NONE || drop_ticket) && n < 400) {
+            run_frame(); bad += diff_ref("v42 a Drop's import on SAMPLING: the clock"); ++n;
+            if (!saved && job.kind == JOB_FEED && job.pos * 2u > job.frames) { save("v44_drop_clock.bin", (fno - 1) & 1u); saved = 1; }
+        }
+        hold("v42 after the Drop", 4, 0);
+        click(CLICK_GREY, 0); feed("v42 EXT again", 3, 3000);
+        click(CLICK_BLUE, 1); hold("v42 SAMPLING closed: DROP, the keyboard back", 6, 0);
+    }
     // the first whole frame's cost
     Stat w = run_frame(1); bad += diff_ref("whole");
     printf("a frame drawn whole: %llu pixels, %u calls (v0.13 painted 50-67k pixels, 500-1,040 calls every frame)\n", w.px, w.calls);
