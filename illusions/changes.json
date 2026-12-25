@@ -1,6 +1,26 @@
 {
  "changes": [
   {
+   "version": 46,
+   "date": "2026-12-25",
+   "items": [
+    "EDIT: holding shift now zooms at once on the point of the knob last turned (start, end, loop start, loop end), with no need to turn it again."
+   ]
+  },
+  {
+   "version": 45,
+   "date": "2026-12-25",
+   "items": [
+    "SAMPLING: press grey picks the source: DROP (the start), EXT (the OP-1's input menu: mic, line, radio, USB...) or MASTER (what you hear).",
+    "With EXT or MASTER, hold a note key on SAMPLING: it records into the drop layer until you let go, like the OP-1's sampler.",
+    "The recording goes through the same path as a drop (STEREO CUT, PATH, DRIVE, SAMPLE RATE); C4 plays it at its own pitch.",
+    "Only the note keys record; the key held plays no note. Leaving SAMPLING puts the source back on DROP.",
+    "The strip under the waves shows the source, a level meter (red where the analog stages clip) and a clock with the time held.",
+    "The clock also shows a drop's progress. Each recording's length and level are written in the unit's log.",
+    "A layer holds up to 12 s at the fastest SAMPLE RATE, about 40 s at the slowest. The voices sound as version 41's."
+   ]
+  },
+  {
    "version": 41,
    "date": "2026-12-24",
    "items": [

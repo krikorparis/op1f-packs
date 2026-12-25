@@ -21,9 +21,16 @@ A factory sound's samples are carried in the pack. Loading one copies them as te
 
 ## Give it a sample
 
+Drop a cut from the tape:
+
 1. Lift a cut on the tape.
 2. Go to illusions' page (`T1`).
-3. Drop. The cut goes through the Mirage's sampling path (as set on SAMPLING) into the drop layer; the page shows the progress. maximum length is 6 seconds per drop.
+3. Drop. The cut goes through the Mirage's sampling path (as set on SAMPLING) into the drop layer; the page shows the progress.
+
+Or record it (see Record from the input or the master):
+
+1. On SAMPLING, press `grey` to pick EXT or MASTER.
+2. Hold a note key: illusions records into the drop layer until you let go, like the OP-1's sampler.
 
 press `orange` (any page): the drop layer, 1 or 2. Its number is boxed with DROP under it (2 DROP left of the keyboard while layer 2 has no sample).
 
@@ -61,6 +68,18 @@ For the next drop:
 - `ochre`: STEREO CUT, which side of a stereo cut comes in: l+r, l or r
 - `grey`: PATH: mic (the Mirage's MIC input, its NE570 at unity), comp (the same with the NE570 as a compressor) or line (the LINE input)
 - `orange`: DRIVE, -12 to +18 dB of input gain, white under 0, red from 0. On line, 0 is where a full-scale cut starts to clip in the Mirage's analog stages; on mic, 0 gives line's level at 0; comp's 0 is 6 dB hotter. A new sound starts on line at 0. A soft clip before the 8-bit converter keeps the sample from clipping digitally.
+
+press `grey`: the SOURCE of the next sample: DROP (the start: a cut dropped from the tape), EXT (whatever the OP-1's input menu picks: mic, line, radio, USB or resampling; the page names it) or MASTER (what you hear, after the master effect). Leaving SAMPLING puts it back on DROP.
+
+## Record from the input or the master
+
+On SAMPLING with EXT or MASTER:
+
+- Hold a note key: the recording runs while the key is held and stops when you let go. The key plays no note; the unit's other keys work as usual.
+- It goes into the drop layer through the same path as a drop (STEREO CUT, PATH, DRIVE, SAMPLE RATE); the layer is then as after a drop: C4 plays it at its own pitch.
+- A layer holds up to 12 seconds at the fastest SAMPLE RATE, about 40 seconds at the slowest; a longer recording stops there.
+- The strip under the waves shows the source (red while recording), a meter in the middle (the input's level plus DRIVE; red past the point where the Mirage's analog stages start to clip) and, in place of VEL L D M, a little clock with the time held. The clock also shows a drop's progress.
+- To record EXT without hearing it (no feedback from the mic): set the input up with `shift` + the mic button, then go to illusions (or any instrument): the OP-1 mutes the monitoring. On SAMPLING with EXT, record. The mic button pressed there turns the monitoring back on; pressed again it turns off the monitoring and also the input to the sampling.
 
 ## EDIT WS
 
