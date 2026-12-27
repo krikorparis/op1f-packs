@@ -1,6 +1,65 @@
-# illusions v0.46: an Ensoniq Mirage voice as an OP-1 Field synth engine
+# illusions v0.54: an Ensoniq Mirage voice as an OP-1 Field synth engine
 
 From the Illusions plugin. Open-field level 9/10 engine, base 65 or later (more values, sample drops, `op1f_read_part`).
+
+## v0.54 (2026-12-27, Krikor: "fix it an do version v0.54"): no firmware bytes in the pack. The guard, the sound and the pages are v0.53's.
+- Before it calls three routines of the firmware, the guard looks whether they are those of OS 1.7.3. v0.53 compared their first 16 bytes with a copy (48 firmware bytes in the pack, refused by open-field's leak check).
+  It compares a checksum of them now (gd_code_ok in `il2_guard.h`). On another OS: off, and it says so in the log, as before.
+- Checks: opt/check54/, and v0.53's again. Recipe version 54. v0.53: archive/v0.53_2026-12-27/. NOT tested on the unit.
+
+## v0.53 (2026-12-27, Krikor: "add the guard that protects saved presets from being overwritten"): the guard. Same sound, same pages.
+- The unit names a saved preset DATE#NN, the first number without a marker file (.raw); the disk mode removes the markers of the pack engines' presets, so a later save of the same day
+  took the same name and wrote over the first preset. The guard notes the name of each preset saved with illusions, and after the disk mode and at the start puts the missing marker back.
+- `il2_guard.h` = Illusions2 v0.4's file (it works on Krikor's unit) with this pack's name in its texts. Hooks in illusions.cpp: files_told (a save), files_frame (after the folders' scan; a name a frame).
+- One new file on the unit: illusionstemp/guard_names.txt, the names noted for the day of the last save. Presets saved before v0.53, or with other engines, are not covered.
+- Checks: test_guard.cpp, opt/checks42.sh, opt/check53/. Recipe version 53. v0.52: archive/v0.52_2026-12-26/. NOT tested on the unit.
+
+## v0.52 (2026-12-26, Krikor: "ok build version v0.52, stop trying to use the same ref for builds"): v0.51's code, under a number of its own.
+- v0.51's number had been given to two builds (the test one and the diagnostic one). From now on every build gets a new number, diagnostics included.
+- The log lines about the layer files still said "v0.41": they now say this build's number (IL_BUILD in illusions.cpp). The build script stops if it is not the recipe's version.
+- Against v0.51: 61 bytes differ (the number, the checksum, the log's line numbers, those two lines). Recipe version 52. Pack 772,796 B, sha256 4c01817e.... Not tested on the
+  unit; its code ran there inside the diagnostic (docs/OPTIMIZE_v051_2026-12-26.md, 5). v0.50: archive/v0.50_2026-12-26/.
+
+## v0.51, a test build (2026-12-26, Krikor: "only changes that don't affect the sound", points 2, 3 and 4 of Claude's list): less CPU, the same sound.
+- The block's set-up: a sound's two layers (spans, PLAY MODE, crossfades) and a voice's steps, levels and filter coefficients are kept, and worked out again only when a
+  value they come from is another one (layers_of, LayPrep, IlPre). A voice: 550 to 1,650 cycles less (simulator).
+- Rest: with RESO 34 to 40, at a few FREQ and notes, a sound without a loop never went to rest after its end: a murmur of -77 dB or less. It rests now once 0.5 s in a row stayed
+  under -76 dB of full scale, counted after OUTPUT. A few other FREQ + note combinations whistle loud (about -17 to -24 dB): that is heard, so it is NOT touched.
+- The page under a popup of the unit: put back from a kept copy (215,040 bytes more of the pack's memory: 6,670,336) and only what moved painted; it was painted whole each frame.
+Checks: opt/check51/. Recipe version 51. Pack 772,796 B, sha256 8f2d5ddf.... NOT tested on the unit. v0.50: pack/ and archive/v0.50_2026-12-26/.
+
+## v0.50 (2026-12-26, Krikor: "just do it all", after docs/ASM_CHECK_v049_2026-12-26.md): less CPU, the same sound and the same picture.
+By hand in Blackfin assembly now (illusions_filt_bfin.h, written by opt/asm/gen_filt50.py + gen_line50.py): the voice line in passes (one oscillator, then the
+other, then the levels and the node: il_osc_m, il_node_m, il_lvl_m, il_nodeb_m, il_ring_m, il_am_m, il_fm_m, in place of il_line_m / _x / _b / _bf / _mod), a Drop's
+and a recording's fade (il_fade_m, IllusionsDrums'), WIDTH, OUTPUT, the division, a layer's peak and the wave's columns (il_minmax_m), the panes' fills and
+columns. The filter: bigger tables (illusions_filt_tab.h, new file), fewer waits. The note's search only when the pitch moves.
+A voice (simulator, v0.49 -> v0.50): two layers 19,293 -> 16,713; fwdbwd + crossfade 27,380 -> 21,677; everything on 36,878 -> 26,282; the fade block 60,159 -> 19,376
+(six voices with everything on 467,332 -> 177,201). A 12 s layer put in place 6.2M -> 0.5M; a Drop's last frame 6.6M -> 4.2M; EDIT turning 1.37M -> 1.12M.
+Checks: opt/check50/ (random lives of six voices, every sample and voice state = v0.49), all the older ones passed. Recipe version 50. Pack 768,460 B,
+sha256 2d5a1052.... NOT tested on the unit. v0.49: archive/v0.49_2026-12-26/.
+
+## v0.49 (2026-12-26, Krikor's report on v0.48: "many problems due to graphic redrawing", "controls are broken"): the page no longer freezes on
+an empty instrument. Cause (Claude's mistake in v0.48's title, copied from the drums): the letters' last row was one past the title's box, written past
+pane_buf over pg_quiet, so nothing on the page counted as changed. Fix: TL_Y 16 -> 17, and a static_assert keeps the letters in their box (as in
+the drums). Same picture, plus the letters' last row. Checks: v0.48's, all passed; new: opt/empty48/ (simulator + address checker: v0.48 fails,
+v0.49 OK) and opt/walk49/ (random clicks and turns in the simulator, 0 / 1 / 2 layers with a sample: 1,920 steps the same as v0.47). CPU as v0.48.
+Recipe version 49. Pack 769,412 B, sha256 c0c164b3.... Not tested on the unit. v0.48 (do not use): archive/v0.48_2026-12-26/.
+
+## v0.48 (2026-12-26, Krikor): the centre's glow out (its CPU), every colour of v0.47 kept; the title ILLUSIONS on the empty instrument:
+while neither layer has a sample a beam draws it on the wave box in ~1.5 s, then a letter dims or goes off now and then; gone when a
+Drop or a recording is in (from IllusionsDrums v0.14: docs/HANDOFF_2026-12-26_no_glow_title.md). Page only: no sound change.
+test_held: the empty instrument added (title on every page, popup, status line, recording, Drop, the 12 presets loading): 0 px (4,499
+frames). Glue all passed (+ sanitizers), files 42/42 (+ sanitizers), dsp ok, test_rec 54/54, keys42 0 differences, rec42 0 differences
+(962 / 38 cycles). CPU (simulator, opt/bench48/): whole centre 278,640 cycles = v0.46 (v0.47 1,786,128); sounding 44,820 avg; title drawn
+78,459 avg, flickering 11,743 avg. Recipe version 48. Pack 769,412 B, sha256 a9b7d6bf.... Not tested on the unit. v0.47:
+archive/v0.47_2026-12-26/.
+
+## v0.47 (2026-12-26, Krikor): the centre in Vectrex style, one colour (green phosphor), same drawing and size; the sampling meter in
+the Mirage display's colours (LED yellow on display green, red past 0 dB); the wave and the fades in the scene's greens. Page only: no
+sound change. A black pixel of the centre glows from its 8 neighbours (fs_glow). Checks: glue all passed (+ sanitizers), files 42/42
+(+ sanitizers), test_held 0 px (1,469 frames), dsp ok, test_rec 54/54, keys42 0 differences, rec42 0 differences (962 / 38 cycles).
+CPU of the page (simulator, opt/bench47/): the whole centre alone 0.28M -> 1.79M cycles; sounding 44k -> 221k avg, 150k -> 784k most.
+Recipe version 47. Pack 758,292 B, sha256 3787f5b3.... Not tested on the unit. v0.46: archive/v0.46_2026-12-25/.
 
 ## v0.46 (2026-12-25, Krikor): on EDIT, holding shift zooms at once on the point of the knob last touched (START, END, LOOP START,
 LOOP END), without turning it again. The input function (il_input_c and its assembly in illusions_keys.h) sets zoom_knob on
@@ -413,7 +472,8 @@ Run `../Build illusions pack.command`. It needs the open-field checkout and its 
 - `illusions.cpp`: the card's functions
 - `illusions_dsp.h`: the render and the import
 - `illusions_fs.h` (v0.32: written by `../../graphics/v032/src/gen_low_data.py`; before, v0.27): the centre animation's data (line art), written by `../../graphics/line/gen_line_data.py` with `mock_b5_line.py` (do not edit by hand; v0.16-v0.26: `../../graphics/freespace/gen_fs_data.py`). `illusions_skin.h` (v0.14, skin H) is no longer used or copied by the build script (kept in `_v15_backup/`).
-- `illusions_filt_bfin.h` (v0.8): the render's sample loop in Blackfin assembly, written by `../../opt/asm/gen_filt.py` (do not edit by hand)
+- `illusions_filt_bfin.h`, `illusions_filt_tab.h` (v0.50): the sound's loops in Blackfin assembly and the filter's tables, written by `../../opt/asm/gen_filt50.py` (do not edit by hand; v0.8 to v0.49: gen_filt.py)
+- `il2_guard.h` (v0.53): the saved presets' names kept taken after the disk mode; its computer test: `test_guard.cpp`
 - `illusions_tables.h`: generated by `gen_tables.py`
 - `recipe.json`, `init.json` (the bundled sound)
 - `illusions_card.s`: generated by `tools/pack_build.py card` (rewrite it after any recipe change)

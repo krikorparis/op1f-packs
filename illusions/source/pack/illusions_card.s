@@ -31,7 +31,7 @@ op1f_card_illusions_more:
 .global op1f_card_illusions
 .type op1f_card_illusions, STT_OBJECT
 op1f_card_illusions:
-    .long 0x44524143, 64, 10, 46
+    .long 0x44524143, 64, 10, 54
     .ascii "illusions"
     .fill 7, 1, 0
     .long illusions_frame
@@ -612,7 +612,7 @@ op1f_card_illusions_ask_1:
     .fill 7, 1, 0
     .long 0
     .long 0
-    .long 6455296
+    .long 6670336
     .long 32
 .size op1f_card_illusions_ask_1, .-op1f_card_illusions_ask_1
 .global op1f_card_illusions_ask_2

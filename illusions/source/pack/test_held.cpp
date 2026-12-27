@@ -5,6 +5,7 @@
 // Build (computer): g++ -std=gnu++11 -O2 -DOP1F_HOST -I<open-field>/module -I. -include glue_prelude.h -c test_held.cpp, and the
 // base's paint code with this folder's mock_paint_r1.h: g++ ... -DOP1F_HOST -I. -I<open-field>/module -include glue_prelude.h -c
 // <open-field>/module/build_r6b_paint.cpp; link both. 0 pixels may differ.
+#include <stdlib.h>
 #include "held_stubs.inc"
 unsigned long long g_puts;
 static unsigned short pics[2][480 * 256], refc[480 * 256];
@@ -24,10 +25,12 @@ static Stat run_frame(int force_whole = 0) {
     }
     read_budget = 256 << 10;
     if (force_whole) whole_left = 3;
+    static const int POP = getenv("POP") ? atoi(getenv("POP")) : 0;   // v0.51: 1 a popup always up, 2 popups that come and go
+    static unsigned pr = 1; if (POP == 1) whole_left = 3; else if (POP == 2) { pr = pr * 1664525u + 1013904223u; if ((pr >> 16) % 12u == 0u) whole_left = 3u + (pr >> 24) % 20u; }
     const unsigned p = fno & 1u, held = whole_left ? 0u : 1u;
     if (whole_left) --whole_left;
     cur = pics[p];
-    if (!held) for (int i = 0; i < 480 * 256; ++i) cur[i] = 0;
+    if (!held) for (int i = 0; i < 480 * 256; ++i) cur[i] = POP ? (unsigned short)(i * 40503u) : 0;   // (with popups: anything at all, the page covers it)
     Op1fFrameHeld f = {}; f.frame.bytes = (unsigned)sizeof(Op1fFrameHeld); f.frame.page = &op1f_card_illusions; f.frame.canvas = cur; f.frame.shift = (unsigned)shift_now;
     f.frame.frame = fno; f.frame.ms = ms_now; f.held = held; f.picture = p;
     unsigned a, b; op1f_paint_take(0, &a, &b); g_puts = 0;
@@ -66,9 +69,13 @@ int main(int argc, char** argv) {
     riding = 1u; illusions_shown(0, OP1F_SHOWN_UP);
     long bad = 0;
     for (int i = 0; i < 6; ++i) { run_frame(); bad += diff_ref("start"); }
+    if (getenv("TITLE")) { for (int i = 0; i < 1500; ++i) { run_frame(); bad += diff_ref("title"); } printf("title, 1500 frames: %ld pixels differ\n", bad); return bad != 0; }   // v0.51
     std::vector<short> a, b;
     for (int i = 0; i < 52000; ++i) { double t = i / 44100.0; a.push_back((short)(13000 * exp(-t * 2.2) * (sin(t * 2 * M_PI * 220) * .7 + sin(t * 2 * M_PI * 661) * .3 * exp(-t * 6)))); }
     for (int i = 0; i < 90000; ++i) { double t = i / 44100.0; double env = t < .4 ? t / .4 : 1.0 - (t - .4) * .25; b.push_back((short)(7000 * env * (sin(t * 2 * M_PI * 110) + .5 * sin(t * 2 * M_PI * 110.7 * 2) * sin(t * 3.1)))); }
+    // v0.48: the empty instrument from its first frame: the title drawn, then flickering, then the first Drop takes it away
+    for (int i = 0; i < 400; ++i) { run_frame(); bad += diff_ref("v48 the title"); if (i == 45) save("v48_title_drawing.bin", (fno - 1) & 1u); if (i == 100) save("v48_title.bin", (fno - 1) & 1u); }
+    if (!tl_on) { printf("  FAIL v48: no title on the empty instrument\n"); ++bad; }
     drop_into(0, a, 34);
     for (int i = 0; i < 30; ++i) { run_frame(); bad += diff_ref("layer 2 empty"); }
     drop_into(1, b, 40);
@@ -232,6 +239,49 @@ int main(int argc, char** argv) {
         hold("v42 after the Drop", 4, 0);
         click(CLICK_GREY, 0); feed("v42 EXT again", 3, 3000);
         click(CLICK_BLUE, 1); hold("v42 SAMPLING closed: DROP, the keyboard back", 6, 0);
+    }
+    {   // v0.48: both layers emptied: the title on every page, a popup, the page away and back, the status line, a recording, a Drop
+        lay_frames[0] = lay_frames[1] = 0; int dims = 0, offs = 0;
+        hold("v48 emptied: the title drawn again", 120, 1);
+        for (int i = 0; i < 600; ++i) { hold("v48 the title flickers", 1, i & 1); for (u32 l = 0; l < (u32)NAME_LETTERS; ++l) { const u32 st = tl_st >> (2u * l) & 3u; dims += st == 1u; offs += st == 2u; } }
+        printf("v48: over 600 frames a letter was dim in %d, off in %d\n", dims, offs);
+        if (!dims || !offs) { printf("  FAIL v48: no flicker\n"); ++bad; }
+        shift_now = 1; hold("v48 title, MAIN shift", 40, 0); shift_now = 0;
+        click(CLICK_RED, 0); hold("v48 title, the other drop layer", 40, 0); click(CLICK_RED, 0); hold("v48 title, drop layer back", 40, 0);
+        run_frame(1); bad += diff_ref("v48 title, a popup"); hold("v48 title, after the popup", 40, 0);
+        ms_now += 3000; run_frame(1); bad += diff_ref("v48 title, the page back"); if (tl_n >= (u32)NAME_PX) { printf("  FAIL v48: not drawn again\n"); ++bad; } hold("v48 title, drawn after the page was away", 120, 0);
+        drop_refused = OP1F_EMPTY; hold("v48 title, status line", 60, 0); save("v48_title_status.bin", (fno - 1) & 1u); drop_refused = 0; hold("v48 title, status gone", 40, 0);
+        const unsigned pages[4] = {CLICK_BLUE, CLICK_OCHRE, CLICK_GREY, CLICK_GREY};
+        for (int g = 0; g < 4; ++g) {
+            click(pages[g], 1); if (g == 3) click(CLICK_GREY, 0);
+            hold("v48 title, a page", 80, 0); shift_now = 1; hold("v48 title, a page, shift", 40, 0); shift_now = 0;
+            char nm[40]; snprintf(nm, sizeof nm, "v48_title_page%d.bin", g); save(nm, (fno - 1) & 1u);
+            if (g == 1) { click(CLICK_OCHRE, 0); hold("v48 title, SOUND", 80, 0); }
+            click(pages[g], 1); hold("v48 title, MAIN again", 20, 0);
+        }
+        { const unsigned k = lay_frames[1]; lay_frames[1] = 20000; hold("v48 a sample in layer 2 alone: no title", 6, 0); if (tl_on) { printf("  FAIL v48: a title with layer 2\n"); ++bad; } lay_frames[1] = k; hold("v48 empty again", 90, 0); }
+        static int L[64], R[64];
+        auto feed = [&](const char* what, int frames) { for (int i = 0; i < frames; ++i) { for (int k = 0; k < 11; ++k) { for (int j = 0; j < 64; ++j) { const int v = (int)(12000 * sin((fno * 64 + j) * 0.05)); L[j] = R[j] = v * 65536; il_host_input[2 * j] = il_host_input[2 * j + 1] = v * 65536; }
+            Op1fBlock b = {}; b.bytes = 36; b.frames = 64; b.left = L; b.right = R; illusions_listen(&b); } run_frame(); bad += diff_ref(what); } };
+        click(CLICK_BLUE, 1); click(CLICK_GREY, 0); feed("v48 title, EXT", 60);
+        key(30, OP1F_DOWN); feed("v48 title, recording", 40); save("v48_title_recording.bin", (fno - 1) & 1u); key(30, OP1F_UP); feed("v48 recorded: the title gone", 30);
+        if (tl_on || !(lay_frames[0] || lay_frames[1])) { printf("  FAIL v48: the title after a recording (on %u, layers %u %u)\n", tl_on, lay_frames[0], lay_frames[1]); ++bad; }
+        save("v48_recorded.bin", (fno - 1) & 1u);
+        click(CLICK_GREY, 0); click(CLICK_GREY, 0); click(CLICK_BLUE, 1); hold("v48 MAIN", 6, 0);
+        lay_frames[0] = lay_frames[1] = 0; hold("v48 emptied again", 30, 0);
+        lifted = a; lifted_stereo = 0; key(KEY_DROP, OP1F_DOWN); key(KEY_DROP, OP1F_UP);
+        { int n = 0; while ((job.kind != JOB_NONE || drop_ticket) && n < 4000) { run_frame(); ++n; bad += diff_ref("v48 a Drop on the title"); } }
+        hold("v48 after the Drop", 10, 0); if (tl_on) { printf("  FAIL v48: the title after a Drop\n"); ++bad; }
+        for (u32 k = 0; k < (u32)IL_PRESET_COUNT; ++k) {      // each factory preset loading on the empty instrument: the title until its first layer is in
+            for (int i = 0; i < (int)MORES; ++i) mores[0][i] = IL_MORE_START[i];
+            for (int i = 0; i < 5; ++i) params[0][i] = starts[i];
+            lay_frames[0] = lay_frames[1] = 0; hold("v48 emptied for a preset", 12, 0);
+            params[0][P_PRESET] = IL_PRESET[k].code; int n = 0, up = 0;
+            while ((params[0][P_PRESET] || job.kind != JOB_NONE || !(lay_frames[0] || lay_frames[1])) && n < 400) { run_frame(); ++n; up += tl_on != 0; bad += diff_ref("v48 a preset loading"); }
+            hold("v48 a preset loaded", 6, 1);
+            if (n >= 400 || tl_on || !(lay_frames[0] || lay_frames[1])) { printf("  FAIL v48: preset %u (%d frames, title %u)\n", k, n, tl_on); ++bad; }
+            printf("v48: preset %u loaded in %d frames, the title up for %d\n", k, n, up);
+        }
     }
     // the first whole frame's cost
     Stat w = run_frame(1); bad += diff_ref("whole");

@@ -22,6 +22,11 @@
 #include <string>
 #include <vector>
 #include "illusions.cpp"
+// v0.53: the unit's own disk for il2_guard.h: presets (.json, their engine as text) and their .raw markers
+static std::map<std::string, std::string> unit_fs;
+static int gd_host_size(const char* p) { auto i = unit_fs.find(p); return i == unit_fs.end() ? -1 : (int)i->second.size(); }
+static int gd_host_open(const char* p, const char* m) { if (strcmp(m, "w+b")) return -1; unit_fs[p] = ""; return 3; }
+static void gd_host_close(int) {}
 
 // ---- stand-ins for the base
 static int params[8][8], mores[8][MORES];   // v0.21: 41
@@ -35,7 +40,7 @@ static unsigned test_screen = 77, test_disk;          // v0.40
 static std::vector<short> buf[8]; static unsigned buf_stereo[8], buf_dropped[8], buf_done[8];
 static std::vector<short> lifted; static unsigned lifted_stereo;
 static int pending_ticket = 0, ticket_next = 1, pending_slot = -1, frames_until = 0, unit_stalls = 0;
-static std::vector<unsigned char> memory_block(16 * 401408 + 32768 + 64);
+static std::vector<unsigned char> memory_block(16 * 401408 + 32768 + 215040 + 64);
 static unsigned riding = 0;
 static unsigned short fb[224][480];
 static int read_budget;

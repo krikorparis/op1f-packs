@@ -1,5 +1,5 @@
 // illusions: an Ensoniq Mirage voice (from Illusions) as a synth engine of the OP-1 Field (open-field level 9/10).
-// Made for OS 1.7.3 with open-field's base; it names no address of the unit's and changes no place of the firmware.
+// Made for OS 1.7.3 with open-field's base; it names no address of the unit's but, v0.53, the guard's four (il2_guard.h), and changes no place of the firmware.
 // v0.1 (2026-12-16), v0.2 (2026-12-17: a sound of its own, so the unit's sound list reaches it), v0.3 (2026-12-17:
 // Krikor's controls after the first unit test), v0.4 (2026-12-17: each layer's VOLUME, TUNE and PLAY MODE on the shift
 // page, erase a layer, the wave outside start..end greyed), v0.5 (2026-12-17: a stereo cut imported as a mono layer,
@@ -213,8 +213,7 @@ static int heard_pick(int sn, u32 slot, u32 own, int any, int* dist) {
 }
 static inline u32 heard_note_of(u32 slot, int k) { return (u32)il_clamp((int)heard_key[k] + heard_oct[slot], 0, 127); }
 // At a voice's note-on (begin) or each block after it: the note it keeps (keys[0] = note + 1). 0 / 1.
-static void heard_track(IlVoice* v, u32 slot, il_u32 step, int begin) {
-    const int sn = il_note_of(step);
+static void heard_track(IlVoice* v, u32 slot, il_u32 step, int sn, int begin) {   // sn: il_note_of(step)
     if (begin) {
         v->keys[0] = (il_u32)sn + 1u; v->kh[0] = 0; v->kh[1] = KH_SETTLE; v->kh[2] = step;
         const int k = heard_pick(sn, slot, 0u, 0, 0);
@@ -243,8 +242,19 @@ static void heard_track(IlVoice* v, u32 slot, il_u32 step, int begin) {
 }
 
 extern "C" void illusions_render(const Op1fVoiceBlock* now) OP1F_NAMED("illusions_render");
+#ifdef __bfin__                                            // v0.50: illusions_filt_bfin.h
+struct IlOut { int* out; int n, q, lim; };
+struct IlWidth { int* out; int n, ql, qr, ll, lr; };
+extern "C" void il_out_m(const IlOut* o); extern "C" void il_width_m(const IlWidth* o);
+#endif
 // v0.24 (Krikor) the return at key-up: a 16-bit place a page (vel[3] / vel[4]), IL_RET_INC[time] further each block after
 // the key is let go; 65535 is the end (taken as 65536: the whole way). A time turned to 0 during a return stops it there.
+// v0.50: each voice's last step and its note: the search runs only when the step moves (a glide, a bend, an LFO)
+static il_u32 note_step[8]; static int note_is[8];
+static inline int note_kept(u32 voice, il_u32 step) {
+    if (note_step[voice] != step) { note_step[voice] = step; note_is[voice] = il_note_of(step); }
+    return note_is[voice];
+}
 static inline il_u32 ret_step(il_u32 place, int r) {
     if (r <= 0) return place;
     place += IL_RET_INC[r > 127 ? 127 : r];
@@ -288,6 +298,54 @@ static void vel_latch(IlVoice* v, const int* more, u32 count, int velocity) {
     vel_notes = vel_notes + 1u;
 }
 
+// v0.51: a slot's two layers as render plays them (their spans, PLAY MODE, crossfades; layer 2 resolved), worked out again
+// only when a value they come from is another one: the values 0..29, the layers' lengths, pitches, gains. gen: a number of
+// its own for each time, which what is kept from them (IlPre, il_run_u's args) is known by.
+struct LayPrep { int key[MORES_V10]; u32 k2[5]; u32 gen; IlLayer lay[2]; int vol[2], tune[2]; u32 own2; };
+static LayPrep lay_prep[SLOTS]; static u32 prep_gen; static IlPre voice_pre[8];
+#ifdef __bfin__
+static inline u32 words_differ(const int* a, const int* b, u32 n) {   // 0: the same n words
+    u32 r;
+    __asm__("I0 = %1; I1 = %2; %0 = 0; MNOP || R0 = [I0++] || R1 = [I1++];\n\tLSETUP (1f, 2f) LC0 = %3;\n1:\tR2 = R0 - R1 (NS) || R0 = [I0++] || R1 = [I1++];\n2:\t%0 = %0 | R2;"
+            : "=&d"(r) : "a"(a), "a"(b), "a"(n) : "R0", "R1", "R2", "I0", "I1", "LC0", "LT0", "LB0", "ASTAT", "memory");
+    return r;
+}
+#else
+static inline u32 words_differ(const int* a, const int* b, u32 n) { u32 r = 0; for (u32 i = 0; i < n; ++i) r |= (u32)(a[i] ^ b[i]); return r; }
+#endif
+static const LayPrep* layers_of(u32 slot, const int* more, u32 count, u8* mem, IlVoice* v) {
+    LayPrep* P = &lay_prep[slot];
+    const u32 a0 = slot * 2u, f0 = mem ? lay_frames[a0] : 0u, f1 = mem ? lay_frames[a0 + 1u] : 0u;   // frames first: 0 while the frame function rewrites the layer
+    const u32 sts = lay_st[a0] | lay_st[a0 + 1u] << 8 | lay_stereo[a0] << 16 | lay_stereo[a0 + 1u] << 24, nqs = lay_nq[a0] | lay_nq[a0 + 1u] << 16;   // (at most 99, 1, 32767)
+    const u32 other = (P->gen == 0u) | (f0 ^ P->k2[0]) | (f1 ^ P->k2[1]) | (sts ^ P->k2[2]) | (nqs ^ P->k2[3]) | (count ^ P->k2[4]);
+    if (count >= (u32)MORES_V10 && !other && !words_differ(more, P->key, (u32)MORES_V10)) return P;
+    const u32 kept = count < (u32)MORES_V10 ? count : (u32)MORES_V10;   // (an older sound's fewer values: worked out each block)
+    for (u32 i = 0; i < kept; ++i) P->key[i] = more[i];
+    P->k2[0] = f0; P->k2[1] = f1; P->k2[2] = sts; P->k2[3] = nqs; P->k2[4] = count;
+    if (++prep_gen == 0u) prep_gen = 1u;
+    P->gen = prep_gen;
+    more = P->key;                                        // what is kept is what was compared
+    for (u32 l = 0; l < (u32)LAYERS; ++l) {
+        const u32 at = a0 + l, frames = l ? f1 : f0;
+        IlLayer* L = &P->lay[l];
+        L->data = frames ? mem + at * (u32)REGION + (u32)HEAD : 0; L->frames = frames; L->stereo = lay_stereo[at]; L->st = lay_st[at];
+        L->nq = lay_nq[at];                                   // v0.19
+        spans_of(more, count, l, frames, L);
+        const int v4 = count >= (u32)MORES_V5;                // v0.4's values (0 dB, 0 cents, FWD without them)
+        L->mode = v4 ? mode_of(more[vi(l, V_MODE)]) : (u32)IL_FWD;
+        L->fade = count >= (u32)MORES_V10 ? (u32)il_clamp(more[M_FADE + l], 0, 100) : 0u;   // v0.10
+        P->vol[l] = v4 ? il_clamp(more[vi(l, V_VOL)], 0, 73) : 49;
+        P->tune[l] = v4 ? il_clamp(more[vi(l, V_TUNE)], -1200, 1200) : 0;
+    }
+    P->own2 = P->lay[1].frames != 0;                      // v0.21: KEYS only with a layer 2 of its own
+    if (P->lay[1].frames == 0)                            // layer 2 without a drop of its own: osc 2 plays the same wavesample
+        il_copy(&P->lay[1], &P->lay[0], sizeof P->lay[0]);    // (v0.10: its loop, crossfade and PLAY MODE too; its own VOLUME, TUNE)
+    for (u32 l = 0; l < (u32)LAYERS; ++l)                 // TRIG: from start to end, the loop left aside
+        if (P->lay[l].mode == (u32)IL_TRIG) P->lay[l].loop_start = P->lay[l].loop_end = 0;   // (no longer chosen: v0.10)
+    il_xf_of(&P->lay[0], v, 0); il_xf_of(&P->lay[1], v, 1);
+    return P;
+}
+
 extern "C" void illusions_render(const Op1fVoiceBlock* now) {
     int* out = now->out;
     IlVoice* v = (IlVoice*)now->state;
@@ -300,27 +358,15 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
     unsigned count = 0;
     const int* more = op1f_more_of_voice(now, &count);
     IlBlock b;
+    const int sn = note_kept(now->voice & 7u, now->step);   // v0.50
+    b.note1 = sn + 1;
     b.step = now->step; b.freq = value[P_FREQ]; b.res = value[P_RESO]; b.track = KEY_TRACK; b.mix = value[P_MIX];
     b.detune = value[P_DETUNE]; b.quiet = quiet[slot] ? 1 : 0;
     b.mod_amt = count > (u32)M_MODT ? il_clamp(more[M_MOD], 0, MOD_MOST) : 0; b.mod_type = count > (u32)M_MODT ? more[M_MODT] : 0;   // v0.18
-    for (u32 l = 0; l < (u32)LAYERS; ++l) {
-        const u32 at = slot * 2u + l;
-        const u32 frames = mem ? lay_frames[at] : 0u;      // frames first: 0 while the frame function rewrites the layer
-        IlLayer* L = &b.layer[l];
-        L->data = frames ? mem + at * (u32)REGION + (u32)HEAD : 0; L->frames = frames; L->stereo = lay_stereo[at]; L->st = lay_st[at];
-        L->nq = lay_nq[at];                                   // v0.19
-        spans_of(more, count, l, frames, L);
-        const int v4 = count >= (u32)MORES_V5;                // v0.4's values (0 dB, 0 cents, FWD without them)
-        L->mode = v4 ? mode_of(more[vi(l, V_MODE)]) : (u32)IL_FWD;
-        L->fade = count >= (u32)MORES_V10 ? (u32)il_clamp(more[M_FADE + l], 0, 100) : 0u;   // v0.10
-        b.vol[l] = v4 ? il_clamp(more[vi(l, V_VOL)], 0, 73) : 49;
-        b.tune[l] = v4 ? il_clamp(more[vi(l, V_TUNE)], -1200, 1200) : 0;
-    }
-    const int own2 = b.layer[1].frames != 0;              // v0.21: KEYS only with a layer 2 of its own
-    if (b.layer[1].frames == 0)                           // layer 2 without a drop of its own: osc 2 plays the same wavesample
-        il_copy(&b.layer[1], &b.layer[0], sizeof b.layer[0]);   // (v0.10: its loop, crossfade and PLAY MODE too; its own VOLUME, TUNE)
-    for (u32 l = 0; l < (u32)LAYERS; ++l)                 // TRIG: from start to end, the loop left aside
-        if (b.layer[l].mode == (u32)IL_TRIG) b.layer[l].loop_start = b.layer[l].loop_end = 0;   // (no longer chosen: v0.10)
+    const LayPrep* const P = layers_of(slot, more, count, mem, v);   // v0.51
+    const IlLayer* const lay = P->lay; const int own2 = (int)P->own2;
+    b.ready = lay; b.gen = P->gen; b.pre = &voice_pre[now->voice & 7u];
+    b.vol[0] = P->vol[0]; b.vol[1] = P->vol[1]; b.tune[0] = P->tune[0]; b.tune[1] = P->tune[1];
     if (now->events & (u32)OP1F_VOICE_BEGINS) {
         skin_notes[slot] = skin_notes[slot] + 1u;           // v0.14: the page's glow and screens
         {   // v0.17: AUTO PAN: the next place not held by a note still sounding on another voice (its release too), so a
@@ -332,12 +378,12 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
             }
             v->pan[0] = p; place_owner[slot][p] = v; pan_next[slot] = (p + 1u) & 7u;
         }
-        il_begin(v, quiet[slot] ? 1 : 0, il_start_of(&b.layer[0]), il_start_of(&b.layer[1]));
-        heard_track(v, slot, now->step, 1); v->keys[1] = 0;   // v0.21 KEYS: the note's place, latched (v0.22: the note heard)
+        il_begin(v, quiet[slot] ? 1 : 0, il_start_of(&lay[0]), il_start_of(&lay[1]));
+        heard_track(v, slot, now->step, sn, 1); v->keys[1] = 0;   // v0.21 KEYS: the note's place, latched (v0.22: the note heard)
         vel_latch(v, more, count, now->velocity);         // v0.23 VEL: at the note's start only
-        v->dir[0] = il_dir_of(&b.layer[0]); v->dir[1] = il_dir_of(&b.layer[1]);
+        v->dir[0] = il_dir_of(&lay[0]); v->dir[1] = il_dir_of(&lay[1]);
     }
-    else if (v->sounding) heard_track(v, slot, now->step, 0);   // v0.22: looked at again once the glide is over
+    else if (v->sounding) heard_track(v, slot, now->step, sn, 0);   // v0.22: looked at again once the glide is over
     if ((now->events & (u32)OP1F_VOICE_ENDS) && v->vel[0]) v->vel[0] |= 0x100u;   // v0.24: the key let go (after a begin in the
                                                           // same block: a note shorter than a block, let go at once)
     if (now->events & (u32)(OP1F_VOICE_ENDS | OP1F_VOICE_FRESH) && !((now->events & (u32)OP1F_VOICE_BEGINS) && !(now->events & (u32)OP1F_VOICE_ENDS)))
@@ -346,7 +392,7 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
     else if (lit_note[slot][now->voice & 7u] && (u8)v->keys[0] != lit_note[slot][now->voice & 7u]) lit_note[slot][now->voice & 7u] = (u8)v->keys[0];
     b.kcut[0] = b.kcut[1] = b.kmcut = 0; b.oct[0] = b.oct[1] = 0;   // v0.21 KEYS (off: v0.20 to the bit)
     if (own2 && count > (u32)M_KMOD && more[M_KEYS]) {
-        if (!v->keys[0]) v->keys[0] = (il_u32)il_note_of(now->step) + 1u;   // a voice handed over mid-note
+        if (!v->keys[0]) v->keys[0] = (il_u32)sn + 1u;   // a voice handed over mid-note
         il_keys_of(v, (int)v->keys[0] - 1, more[M_SPLIT], more[M_XFADE], more[M_XOFF], more[M_KMOD]);
         b.kcut[0] = 32768 - (int)v->keys[2]; b.kcut[1] = 32768 - (int)v->keys[3]; b.kmcut = 32768 - (int)v->keys[4];
         b.oct[0] = il_clamp(more[M_OCT1], -OCT_MOST, OCT_MOST); b.oct[1] = il_clamp(more[M_OCT2], -OCT_MOST, OCT_MOST);
@@ -367,6 +413,12 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
             if (oo) b.mod_amt = il_clamp(b.mod_amt + oo, 0, MOD_MOST);      // vel mod: the modulation's amount
         }
     }
+    // v0.51: -76 dB of full scale after OUTPUT's gain (10^(-76 / 20) x 2^31 / the gain), an OUTPUT dB a word
+    static const int LOW_LIM[OUT_DB_MOST + 1] = {340353, 303590, 270591, 240691, 214606, 191495, 170509, 152060, 135506, 120679, 107568, 95958, 85505, 76162, 67911, 60507, 53950, 48085, 42858, 38181, 34035, 30337, 27033, 24095, 21476};
+    b.low_lim = LOW_LIM[count > (u32)M_OUT ? il_clamp(more[M_OUT], 0, OUT_DB_MOST) : 0];
+#ifdef IL_NO_LOW                                           // (the proofs against v0.50: its rest alone)
+    b.low_lim = 0;
+#endif
     il_render(v, &b, out, FRAMES);
     {   // v0.15 (Krikor): OUTPUT, 0..+24 dB after the coupling capacitor, held at full scale (a hard limit, no soft knee)
         // (the same left and right as il_render's mono: out[2k] == out[2k + 1] when no layer is stereo)
@@ -375,15 +427,19 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
         static const int OUT_LIM[OUT_DB_MOST + 1] = {2147483392, 1915525376, 1707315968, 1518662400, 1354078208, 1208254464, 1075843072, 959433984, 854985472, 761434624, 678710784, 605457920, 539505152, 480555776, 428492288, 381774848, 340406016, 303397120, 270415872, 240909568, 214748160, 191419136, 170572544, 152034048, 135507712};
         const int db = count > (u32)M_OUT ? il_clamp(more[M_OUT], 0, OUT_DB_MOST) : 0;
         const int w = count > (u32)M_PAN ? il_clamp(more[M_PAN], 0, PAN_MOST) : 0;   // v0.17: AUTO PAN
-        const int st = (b.layer[0].stereo && b.layer[0].frames) || (b.layer[1].stereo && b.layer[1].frames);
+        const int st = (lay[0].stereo && lay[0].frames) || (lay[1].stereo && lay[1].frames);
         if (db && st) {                                   // held first (min / max, no branch), then x >> 8 times the gain
             const int q = OUT_Q8[db], lim = OUT_LIM[db];
             for (u32 k = 0; k < 2u * (u32)FRAMES; ++k) { int x = out[k]; x = x > lim ? lim : x; x = x < -lim ? -lim : x; out[k] = (x >> 8) * q; }
         } else if (db && !w) {                            // mono: both sides the same
             const int q = OUT_Q8[db], lim = OUT_LIM[db];
+#ifdef __bfin__
+            const IlOut o = {out, FRAMES, q, lim}; il_out_m(&o);   // v0.50: by hand (illusions_filt_bfin.h), the loop below
+#else
             for (u32 k = 0; k < 2u * (u32)FRAMES; k += 2u) {
                 int x = out[k]; x = x > lim ? lim : x; x = x < -lim ? -lim : x; x = (x >> 8) * q; out[k] = x; out[k + 1] = x;
             }
+#endif
         } else if (w && !st) {                            // v0.17: AUTO PAN (with OUTPUT): each side its own gain, held at full scale
             // The Illusions plugin's places (stereoConductances, the nominal unit's resistors, equal power: a centred voice at
             // the mono level on each side), Q14; AUTO PAN 100 = the plugin's WIDTH 1, in between from 1 (both sides as
@@ -401,15 +457,19 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
                 v->pan[1] = key;
             }
             const int ql = (int)v->pan[2], qr = (int)v->pan[3], ll = (int)v->pan[4], lr = (int)v->pan[5];
+#ifdef __bfin__
+            const IlWidth o = {out, FRAMES, ql, qr, ll, lr}; il_width_m(&o);   // v0.50: by hand, the loop below
+#else
             for (u32 k = 0; k < 2u * (u32)FRAMES; k += 2u) {
                 const int x = out[k];
                 int a = x > ll ? ll : x; a = a < -ll ? -ll : a;
                 int c = x > lr ? lr : x; c = c < -lr ? -lr : c;
                 out[k] = (a >> 8) * ql; out[k + 1] = (c >> 8) * qr;
             }
+#endif
         }
     }
-    if (v->sounding && (b.layer[0].frames || b.layer[1].frames)) skin_sounding[slot] = skin_sounding[slot] + 1u;   // v0.14: the page's crystal
+    if (v->sounding && (lay[0].frames || lay[1].frames)) skin_sounding[slot] = skin_sounding[slot] + 1u;   // v0.14: the page's crystal
 }
 
 // ---------------------------------------------------------------- the page's shared words (input -> frame)
@@ -429,6 +489,7 @@ static int turned_used[4], turned_fine_used[4];
 static volatile int turned_shift[4] IL_SYM("turned_shift");   // MAIN with shift: MOD amount, MOD TYPE, WIDTH, OUTPUT
 static int turned_shift_used[4];
 static volatile u32 turns_seen IL_SYM("turns_seen"), turns_shift_seen IL_SYM("turns_shift_seen");   // v0.5: ochre / grey / red turns on MAIN, and with shift (the log)
+#define IL_BUILD "v0.54"   // this build's own number, in the log: the same as the recipe's "version" (the build script stops if not)
 static volatile u32 zoom_knob IL_SYM("zoom_knob") = 4;   // the knob last turned on this page, with or without shift (v0.46; EDIT: its point zoomed while shift is held), 4: none (a new page)
 // the clicks the frame acts on, counted (a click is one more)
 enum { UC_ERASE = 0, UC_LOOP = 1, UC_KEYS = 2, UC_KMOD = 3, UC_VMIX = 4, UI_CLICKS = 5 };
@@ -713,11 +774,19 @@ static u32 layer_folder(void) {                           // the first layer fol
 }
 static u32 folder_try(u32 k) { return k == 0 ? (u32)FOLDER_TEMP : k - 1u; }   // where a .wav is looked for: temp first, then 0..1
 
+// v0.50: the lowest and highest of n codes (1 or more), low | high << 8: four at a time by hand on the unit (il_minmax_m)
+static inline u32 codes_span_c(const u8* d, u32 n) { u32 lo = 255, hi = 0; for (u32 i = 0; i < n; ++i) { const u32 c = d[i]; if (c < lo) lo = c; if (c > hi) hi = c; } return lo | (hi << 8); }
+#ifdef __bfin__
+extern "C" u32 il_minmax_m(const u8* d, u32 n);
+#define codes_span(d, n) il_minmax_m(d, n)
+#else
+#define codes_span(d, n) codes_span_c(d, n)
+#endif
 static void layer_off(u32 at) { lay_frames[at] = 0; }
 static void layer_on(u32 at, u32 frames, u32 stereo, u32 st) {
     {   // v0.19: the layer's peak (codes from 128, 1..128) and its gain to full scale as oscillator 2's modulation, once here
         const u8* d = pool + at * (u32)REGION + (u32)HEAD; const u32 n = frames * (stereo + 1u); u32 p = 1;
-        for (u32 i = 0; i < n; ++i) { const u32 c = d[i], a = c >= 128u ? c - 128u : 128u - c; if (a > p) p = a; }
+        if (n) { const u32 s = codes_span(d, n), lo = s & 255u, hi = s >> 8; if (hi > 128u) p = hi - 128u; if (lo < 128u && 128u - lo > p) p = 128u - lo; }   // v0.50
         const u32 q = il_udiv(32768u, p); lay_nq[at] = q > 32767u ? 32767u : q;
     }
     lay_stereo[at] = stereo; lay_st[at] = st; lay_frames[at] = frames; imports_done = imports_done + 1u;
@@ -1046,12 +1115,13 @@ static int pg_on() { return pg_mode && ((pg_paint >> pg_item) & 1u); }
 // outline and a hard ink shadow, a dotted centre line, the wave as a light mass outlined in ink and hatched with
 // diagonal lines rising to the right. A pane is drawn into a buffer of its own (v0.13's drawing, its colours mapped),
 // finished there (outline, hatching) and laid down in one block.
-static const unsigned INK = OP1F_COLOUR(0x16, 0x16, 0x16), SLAB = OP1F_COLOUR(180, 181, 183), CONCRETE = OP1F_COLOUR(200, 196, 220), MASS_INK = OP1F_COLOUR(104, 100, 128);   // v0.19 (Krikor, C3): a grey slab, the wave in the building's tones
-static const unsigned OFF_FILL = OP1F_COLOUR(190, 188, 202), OFF_INK = OP1F_COLOUR(142, 140, 156), HOT_FILL = OP1F_COLOUR(0xe5, 0x28, 0x17);   // v0.16 (Krikor): past full scale in the red knob's red
+static const unsigned INK = OP1F_COLOUR(0x16, 0x16, 0x16), SLAB = OP1F_COLOUR(180, 181, 183), CONCRETE = OP1F_COLOUR(181, 220, 172), MASS_INK = OP1F_COLOUR(105, 128, 100);   // v0.19 (Krikor, C3): a grey slab, the wave in the building's tones
+static const unsigned OFF_FILL = OP1F_COLOUR(166, 202, 158), OFF_INK = OP1F_COLOUR(128, 156, 122), HOT_FILL = OP1F_COLOUR(0xe5, 0x28, 0x17);   // v0.16 (Krikor): past full scale in the red knob's red
 static const unsigned SHADE = OP1F_COLOUR(0xd8, 0xd9, 0xdc), DIM_INK = OP1F_COLOUR(0x8c, 0x8c, 0x8c);
 // v0.21 (Krikor): KEYS: zone 1's keys light lilac, zone 2's deeper; the layer numbers in their zone's colour (2 lighter to read)
 // v0.22 (Krikor): layer 2's wave in the darker lilac of its keyboard zone (layer 1 as before); outside start..end paler
-static const unsigned L2_FILL = OP1F_COLOUR(106, 101, 156), L2_INK = OP1F_COLOUR(52, 48, 86), L2_OFF_FILL = OP1F_COLOUR(164, 160, 196), L2_OFF_INK = OP1F_COLOUR(118, 114, 150);
+// 2026-12-26 (Krikor): the wave in the design's tones: each colour at its brightness in the scene's green phosphor
+static const unsigned L2_FILL = OP1F_COLOUR(128, 156, 122), L2_INK = OP1F_COLOUR(70, 86, 67), L2_OFF_FILL = OP1F_COLOUR(161, 196, 153), L2_OFF_INK = OP1F_COLOUR(123, 150, 117);
 static u32 pane_l2;                                       // v0.22: the pane being drawn is layer 2's
 static const unsigned ZONE1_TEXT = OP1F_COLOUR(222, 214, 238), ZONE2_TEXT = OP1F_COLOUR(156, 149, 213);
 static u32 keys_on_shown;                                   // v0.21: keys on for the sound shown (and a layer 2 of its own)
@@ -1065,6 +1135,10 @@ struct PnText { int x, y; char t[40]; unsigned c; };    // v0.16: the sample inf
 static PnText pn_text[6]; static int pn_texts;
 static unsigned pane_colour(unsigned c);                  // v0.13's colours on the slab (below the page's colours)
 static void pane_mark(int x, int y, int h, unsigned m);
+#ifdef __bfin__                                            // v0.50: by hand (illusions_filt_bfin.h): a box, a column of the wave
+extern "C" void il_fill_m(unsigned short* d, u32 row, u32 w, u32 h, u32 c);
+extern "C" u32 il_col_m(unsigned short* d, u32 row, int n, const unsigned short* three, u32 at);
+#endif
 static void pane_fill(int x, int y, int w, int h, unsigned colour) {
     unsigned m = pane_colour(colour);
     if (m >= 5u && m <= 7u) {                              // the wave's mass (T_MASS..T_HOT): its columns kept for pane_end
@@ -1077,7 +1151,11 @@ static void pane_fill(int x, int y, int w, int h, unsigned colour) {
     if (y < pn_y) { h -= pn_y - y; y = pn_y; }
     if (x + w > pn_x + pn_w) w = pn_x + pn_w - x;
     if (y + h > pn_y + pn_h) h = pn_y + pn_h - y;
+#ifdef __bfin__
+    if (w > 0 && h > 0) il_fill_m(pane_buf + (y - pn_y) * pn_w + (x - pn_x), 2u * (u32)pn_w, (u32)w, (u32)h, c);
+#else
     for (int r = 0; r < h; ++r) { unsigned short* d = pane_buf + (y - pn_y + r) * pn_w + (x - pn_x); for (int k = 0; k < w; ++k) d[k] = c; }
+#endif
 }
 static void pbox(void* canvas, int x, int y, int w, int h, unsigned colour) {
     pg_take(x, y, w, h, colour, 0x426f78u);
@@ -1234,7 +1312,8 @@ static void make_view(u32 slot, u32 layer) {
         if (b <= a) b = a + 1u;
         if (b > frames) b = frames;
         u8 lo = 255, hi = 0;
-        for (u32 i = a; i < b; ++i) { const u8 c = d[i * ch]; if (c < lo) lo = c; if (c > hi) hi = c; }
+        if (ch == 1u) { if (b > a) { const u32 s = codes_span(d + a, b - a); lo = (u8)s; hi = (u8)(s >> 8); } }   // v0.50
+        else for (u32 i = a; i < b; ++i) { const u8 c = d[i * ch]; if (c < lo) lo = c; if (c > hi) hi = c; }
         if (lo > hi) lo = hi = 128;
         view_lo[layer][x] = lo; view_hi[layer][x] = hi;
         budget = budget > (b - a) + 1u ? budget - ((b - a) + 1u) : 0u;
@@ -1309,7 +1388,7 @@ static const unsigned INFO_BACK = OP1F_COLOUR(226, 228, 226), INFO_INK = OP1F_CO
 // v0.16 (Krikor): the loop's span in the building's face colour (150,146,172) at 60 % over the slab's white; the crossfade's
 // zone in a light ochre (Krikor chose it, "more readable", over the same face colour at 30 %: 224,223,231)
 static const unsigned LOOP_FILL = OP1F_COLOUR(146, 144, 158);   // v0.19 (Krikor): the face at 60 % over the grey slab, then 10 % darker
-static const unsigned FADE_FILL = OP1F_COLOUR(232, 200, 150);
+static const unsigned FADE_FILL = OP1F_COLOUR(110, 196, 124);   // 2026-12-26 (Krikor): the fades in the design's tones (the glow's green)
 static const unsigned LABEL = OP1F_COLOUR(0xff, 0xff, 0xf0);   // a box of the slab's white over the wave (the white of v0.13's lines turns to ink)
 static unsigned pane_colour(unsigned c) {
     return c == LABEL ? SLAB : c == WAVE ? T_MASS : c == WAVE_OFF ? T_MASS_OFF : c == HOT ? T_HOT : c == LOOPC ? LOOP_FILL : c == FADEC ? FADE_FILL : c == WHITE || c == DARK ? INK : c;
@@ -1331,7 +1410,11 @@ static void pane_begin(int x, int y, int w, int h) {      // the slab and its do
     pn_on = 1; pn_x = x; pn_y = y; pn_w = w; pn_h = h; pn_texts = 0;
     if (!mod3[1]) { u32 q = 0; for (u32 i = 0; i < sizeof mod3; ++i) { mod3[i] = (unsigned char)q; if (++q == 3u) q = 0; } }
     for (int c = 0; c < w; ++c) { col_t[c] = 1; col_b[c] = 0; }
+#ifdef __bfin__
+    if (w > 0 && h > 0) il_fill_m(pane_buf, 2u * (u32)w, (u32)w, (u32)h, (unsigned short)SLAB);
+#else
     for (int i = 0; i < w * h; ++i) pane_buf[i] = (unsigned short)SLAB;
+#endif
     const int mid = pf_y + (pf_h >> 1) - pn_y;
     if (mid >= 0 && mid < h) { unsigned short* m = pane_buf + mid * w; for (int k = 2; k < w - 2; k += 3) m[k] = (unsigned short)INK; }
 }
@@ -1357,6 +1440,16 @@ static void pane_end(void* canvas) {                       // the mass outlined 
         const int ya = t > pn_y ? t : pn_y, yb = b < pn_y + h ? b : pn_y + h;   // v0.16: this band's rows of it
         unsigned short* d = pane_buf + (ya - pn_y) * w + c;
         int y = ya, k = mod3[pn_x + c + ya];               // (x + y) mod 3 as y goes down
+#ifdef __bfin__
+        if (yb > ya) {                                      // v0.50: the ink over et, the hatching to eb, the ink again
+            const unsigned short in3[3] = {(unsigned short)ink, (unsigned short)ink, (unsigned short)ink}, ha3[3] = {(unsigned short)ink, (unsigned short)fill, (unsigned short)fill};
+            const int m0 = et < ya ? ya : et > yb ? yb : et, m1 = eb < m0 ? m0 : eb > yb ? yb : eb; const u32 row = 2u * (u32)w;
+            if (m0 > ya) il_col_m(d, row, m0 - ya, in3, 0u);
+            if (m1 > m0) il_col_m(d + (m0 - ya) * w, row, m1 - m0, ha3, 2u * (u32)mod3[pn_x + c + m0]);
+            if (yb > m1) il_col_m(d + (m1 - ya) * w, row, yb - m1, in3, 0u);
+        }
+        (void)k; y = yb;
+#endif
         for (; y < yb; ++y, d += w) {
             const unsigned p = *d;
             if (p >= 8u) { if (++k == 3) k = 0; continue; }   // drawn over (a marker, a ramp)
@@ -1412,6 +1505,281 @@ static void tent(void* canvas, int a, int c, int b, int y0, int h, int shade) {
     }
 }
 static void paint_wave(void* canvas, u32 slot, u32 layer, int y0, int h, const int* m, u32 zoomed, const char* info_text, u32 info_n);
+// 2026-12-26 (Krikor): the ILLUSIONS title, animated, on the wave box while the instrument has no wave (just loaded, loading, no sample in
+// either layer); gone as soon as there is one. A beam draws the letters (opt/page/gen_name.py, traced from his picture; no missing
+// pixels: Krikor), then they flicker now and then as an old sign: a second in two, one letter, dim or off. Worked out from the
+// display's clock. A step repaints only the letters it changes, straight into the picture (title_update): not the wave box.
+enum { NAME_PX = 4287, NAME_LETTERS = 9, NAME_X0 = 24, NAME_X1 = 426, NAME_Y0 = 17, NAME_Y1 = 92 };   // its pixels: columns X0..X1, rows Y0..Y1 (past)
+static const unsigned short NAME_END[NAME_LETTERS] = {225, 570, 915, 1465, 2080, 2305, 2947, 3672, 4287};   // past each letter's last pixel
+static const unsigned short NAME_XA[NAME_LETTERS] = {21, 37, 91, 146, 201, 256, 271, 325, 380};   // each letter's columns, with the beam's
+static const unsigned short NAME_XB[NAME_LETTERS] = {30, 86, 140, 195, 250, 265, 319, 374, 429};   // each letter's columns, with the beam's
+static const unsigned short NAME_PATH[NAME_PX] = {        // x | y << 9, in the pane
+    8728,9240,9752,8729,9241,9753,8730,9242,9754,10264,10265,10266,10776,10777,10778,11288,11289,11290,11800,11801,
+    11802,12312,12313,12314,12824,12825,12826,13336,13337,13338,13848,13849,13850,14360,14361,14362,14872,14873,14874,15384,
+    15385,15386,15896,15897,15898,16408,16409,16410,16920,16921,16922,17432,17433,17434,17944,17945,17946,18456,18457,18458,
+    18968,18969,18970,19480,19481,19482,19992,19993,19994,20504,20505,20506,21016,21017,21018,21528,21529,21530,22040,22041,
+    22042,22552,22553,22554,23064,23065,23066,23576,23577,23578,24088,24089,24090,24600,24601,24602,25112,25113,25114,25624,
+    25625,25626,26136,26137,26138,26648,26649,26650,27160,27161,27162,27672,27673,27674,28184,28185,28186,28696,28697,28698,
+    29208,29209,29210,29720,29721,29722,30232,30233,30234,30744,30745,30746,31256,31257,31258,31768,31769,31770,32280,32281,
+    32282,32792,32793,32794,33304,33305,33306,33816,33817,33818,34328,34329,34330,34840,34841,34842,35352,35353,35354,35864,
+    35865,35866,36376,36377,36378,36888,36889,36890,37400,37401,37402,37912,37913,37914,38424,38425,38426,38936,38937,38938,
+    39448,39449,39450,39960,39961,39962,40472,40473,40474,40984,40985,40986,41496,41497,41498,42008,42009,42010,42520,42521,
+    42522,43032,43033,43034,43544,43545,43546,44056,44057,44058,44568,44569,44570,45080,45081,45082,45592,45593,45594,46104,
+    46105,46106,46616,46617,46618,8744,9256,9768,8745,9257,9769,8746,9258,9770,10280,10281,10282,10792,10793,10794,
+    11304,11305,11306,11816,11817,11818,12328,12329,12330,12840,12841,12842,13352,13353,13354,13864,13865,13866,14376,14377,
+    14378,14888,14889,14890,15400,15401,15402,15912,15913,15914,16424,16425,16426,16936,16937,16938,17448,17449,17450,17960,
+    17961,17962,18472,18473,18474,18984,18985,18986,19496,19497,19498,20008,20009,20010,20520,20521,20522,21032,21033,21034,
+    21544,21545,21546,22056,22057,22058,22568,22569,22570,23080,23081,23082,23592,23593,23594,24104,24105,24106,24616,24617,
+    24618,25128,25129,25130,25640,25641,25642,26152,26153,26154,26664,26665,26666,27176,27177,27178,27688,27689,27690,28200,
+    28201,28202,28712,28713,28714,29224,29225,29226,29736,29737,29738,30248,30249,30250,30760,30761,30762,31272,31273,31274,
+    31784,31785,31786,32296,32297,32298,32808,32809,32810,33320,33321,33322,33832,33833,33834,34344,34345,34346,34856,34857,
+    34858,35368,35369,35370,35880,35881,35882,36392,36393,36394,36904,36905,36906,37416,37417,37418,37928,37929,37930,38440,
+    38441,38442,38952,38953,38954,39464,39465,39466,39976,39977,39978,40488,40489,40490,41000,41001,41002,41512,41513,41514,
+    42024,42025,42026,42536,42537,42538,43048,43049,43050,43560,43561,43562,44072,44073,44074,44584,44585,44586,45096,45097,
+    45098,45608,45609,45610,46120,46121,46122,46632,46633,46634,45611,46123,46635,45612,46124,46636,45613,46125,46637,45614,
+    46126,46638,45615,46127,46639,45616,46128,46640,45617,46129,46641,45618,46130,46642,45619,46131,46643,45620,46132,46644,
+    45621,46133,46645,45622,46134,46646,45623,46135,46647,45624,46136,46648,45625,46137,46649,45626,46138,46650,45627,46139,
+    46651,45628,46140,46652,45629,46141,46653,45630,46142,46654,45631,46143,46655,45632,46144,46656,45633,46145,46657,45634,
+    46146,46658,45635,46147,46659,45636,46148,46660,45637,46149,46661,45638,46150,46662,45639,46151,46663,45640,46152,46664,
+    45641,46153,46665,45642,46154,46666,45643,46155,46667,45644,46156,46668,45645,46157,46669,45646,46158,46670,45647,46159,
+    46671,45648,46160,46672,45649,46161,46673,45650,46162,46674,8798,9310,9822,8799,9311,9823,8800,9312,9824,10334,
+    10335,10336,10846,10847,10848,11358,11359,11360,11870,11871,11872,12382,12383,12384,12894,12895,12896,13406,13407,13408,
+    13918,13919,13920,14430,14431,14432,14942,14943,14944,15454,15455,15456,15966,15967,15968,16478,16479,16480,16990,16991,
+    16992,17502,17503,17504,18014,18015,18016,18526,18527,18528,19038,19039,19040,19550,19551,19552,20062,20063,20064,20574,
+    20575,20576,21086,21087,21088,21598,21599,21600,22110,22111,22112,22622,22623,22624,23134,23135,23136,23646,23647,23648,
+    24158,24159,24160,24670,24671,24672,25182,25183,25184,25694,25695,25696,26206,26207,26208,26718,26719,26720,27230,27231,
+    27232,27742,27743,27744,28254,28255,28256,28766,28767,28768,29278,29279,29280,29790,29791,29792,30302,30303,30304,30814,
+    30815,30816,31326,31327,31328,31838,31839,31840,32350,32351,32352,32862,32863,32864,33374,33375,33376,33886,33887,33888,
+    34398,34399,34400,34910,34911,34912,35422,35423,35424,35934,35935,35936,36446,36447,36448,36958,36959,36960,37470,37471,
+    37472,37982,37983,37984,38494,38495,38496,39006,39007,39008,39518,39519,39520,40030,40031,40032,40542,40543,40544,41054,
+    41055,41056,41566,41567,41568,42078,42079,42080,42590,42591,42592,43102,43103,43104,43614,43615,43616,44126,44127,44128,
+    44638,44639,44640,45150,45151,45152,45662,45663,45664,46174,46175,46176,46686,46687,46688,45665,46177,46689,45666,46178,
+    46690,45667,46179,46691,45668,46180,46692,45669,46181,46693,45670,46182,46694,45671,46183,46695,45672,46184,46696,45673,
+    46185,46697,45674,46186,46698,45675,46187,46699,45676,46188,46700,45677,46189,46701,45678,46190,46702,45679,46191,46703,
+    45680,46192,46704,45681,46193,46705,45682,46194,46706,45683,46195,46707,45684,46196,46708,45685,46197,46709,45686,46198,
+    46710,45687,46199,46711,45688,46200,46712,45689,46201,46713,45690,46202,46714,45691,46203,46715,45692,46204,46716,45693,
+    46205,46717,45694,46206,46718,45695,46207,46719,45696,46208,46720,45697,46209,46721,45698,46210,46722,45699,46211,46723,
+    45700,46212,46724,45701,46213,46725,45702,46214,46726,45703,46215,46727,45704,46216,46728,8853,9365,9877,8854,9366,
+    9878,8855,9367,9879,10389,10390,10391,10901,10902,10903,11413,11414,11415,11925,11926,11927,12437,12438,12439,12949,
+    12950,12951,13461,13462,13463,13973,13974,13975,14485,14486,14487,14997,14998,14999,15509,15510,15511,16021,16022,16023,
+    16533,16534,16535,17045,17046,17047,17557,17558,17559,18069,18070,18071,18581,18582,18583,19093,19094,19095,19605,19606,
+    19607,20117,20118,20119,20629,20630,20631,21141,21142,21143,21653,21654,21655,22165,22166,22167,22677,22678,22679,23189,
+    23190,23191,23701,23702,23703,24213,24214,24215,24725,24726,24727,25237,25238,25239,25749,25750,25751,26261,26262,26263,
+    26773,26774,26775,27285,27286,27287,27797,27798,27799,28309,28310,28311,28821,28822,28823,29333,29334,29335,29845,29846,
+    29847,30357,30358,30359,30869,30870,30871,31381,31382,31383,31893,31894,31895,32405,32406,32407,32917,32918,32919,33429,
+    33430,33431,33941,33942,33943,34453,34454,34455,34965,34966,34967,35477,35478,35479,35989,35990,35991,36501,36502,36503,
+    37013,37014,37015,37525,37526,37527,38037,38038,38039,38549,38550,38551,39061,39062,39063,39573,39574,39575,40085,40086,
+    40087,40597,40598,40599,41109,41110,41111,41621,41622,41623,42134,42135,41112,41624,42136,42646,42647,42648,43158,43159,
+    43160,43671,43672,42649,43161,43673,44184,44185,43162,43674,44186,44696,44697,44698,45208,45209,45210,45721,45722,44699,
+    45211,45723,46234,46235,45212,45724,46236,46746,46747,46748,45725,46237,46749,45726,46238,46750,45727,46239,46751,45728,
+    46240,46752,45729,46241,46753,45730,46242,46754,45731,46243,46755,45732,46244,46756,45733,46245,46757,45734,46246,46758,
+    45735,46247,46759,45736,46248,46760,45737,46249,46761,45738,46250,46762,45739,46251,46763,45740,46252,46764,45741,46253,
+    46765,45742,46254,46766,45743,46255,46767,45744,46256,46768,45745,46257,46769,45746,46258,46770,45747,46259,46771,45748,
+    46260,46772,45749,46261,46773,45750,46262,46774,45751,46263,46775,45752,46264,46776,45753,46265,46777,45240,45241,45242,
+    45754,46266,44728,44729,44730,44217,44218,44219,44731,45243,43705,43706,43707,43194,43195,43196,43708,44220,42683,42684,
+    42685,43197,43709,42171,42172,42173,41660,41661,41662,42174,42686,41148,41149,41150,40637,40638,40639,41151,41663,40125,
+    40126,40127,39613,39614,39615,39101,39102,39103,38589,38590,38591,38077,38078,38079,37565,37566,37567,37053,37054,37055,
+    36541,36542,36543,36029,36030,36031,35517,35518,35519,35005,35006,35007,34493,34494,34495,33981,33982,33983,33469,33470,
+    33471,32957,32958,32959,32445,32446,32447,31933,31934,31935,31421,31422,31423,30909,30910,30911,30397,30398,30399,29885,
+    29886,29887,29373,29374,29375,28861,28862,28863,28349,28350,28351,27837,27838,27839,27325,27326,27327,26813,26814,26815,
+    26301,26302,26303,25789,25790,25791,25277,25278,25279,24765,24766,24767,24253,24254,24255,23741,23742,23743,23229,23230,
+    23231,22717,22718,22719,22205,22206,22207,21693,21694,21695,21181,21182,21183,20669,20670,20671,20157,20158,20159,19645,
+    19646,19647,19133,19134,19135,18621,18622,18623,18109,18110,18111,17597,17598,17599,17085,17086,17087,16573,16574,16575,
+    16061,16062,16063,15549,15550,15551,15037,15038,15039,14525,14526,14527,14013,14014,14015,13501,13502,13503,12989,12990,
+    12991,12477,12478,12479,11965,11966,11967,11453,11454,11455,10941,10942,10943,10429,10430,10431,9917,9918,9919,9405,
+    9406,9407,8893,8894,8895,14580,15092,15604,14581,15093,15605,14582,15094,15606,14067,14579,15091,14068,14069,13555,
+    13556,13557,13042,13554,14066,13043,13044,12530,12531,12532,12017,12529,13041,12018,12019,11505,11506,11507,10992,11504,
+    12016,10993,10994,10480,10481,10482,9967,10479,10991,9968,9969,9455,9456,9457,8942,9454,9966,8943,8944,8941,
+    9453,9965,8940,9452,9964,8939,9451,9963,8938,9450,9962,8937,9449,9961,8936,9448,9960,8935,9447,9959,
+    8934,9446,9958,8933,9445,9957,8932,9444,9956,8931,9443,9955,8930,9442,9954,8929,9441,9953,8928,9440,
+    9952,8927,9439,9951,8926,9438,9950,8925,9437,9949,8924,9436,9948,8923,9435,9947,8922,9434,9946,8921,
+    9433,9945,8920,9432,9944,8919,9431,9943,8918,9430,9942,8917,9429,9941,8916,9428,9940,8915,9427,9939,
+    8914,9426,9938,9425,9937,10449,10450,10451,10961,10962,10963,10448,10960,11472,11473,11474,11984,11985,11986,11471,
+    11983,12495,12496,12497,13007,13008,13009,12494,13006,13518,13519,13520,14030,14031,14032,13517,14029,14541,14542,14543,
+    15053,15054,15055,14540,15052,15564,15565,15566,16076,16077,16078,16588,16589,16590,17100,17101,17102,17612,17613,17614,
+    18124,18125,18126,18636,18637,18638,19148,19149,19150,19660,19661,19662,20172,20173,20174,20684,20685,20686,21196,21197,
+    21198,21708,21709,21710,22220,22221,22222,22732,22733,22734,23244,23245,23246,23756,23757,23758,24269,24270,23247,23759,
+    24271,24781,24782,24783,25294,25295,24272,24784,25296,25807,25808,24785,25297,25809,26319,26320,26321,26832,26833,25810,
+    26322,26834,27345,27346,26323,26835,27347,27857,27858,27859,28370,28371,27348,27860,28372,27349,27861,28373,27350,27862,
+    28374,27351,27863,28375,27352,27864,28376,27353,27865,28377,27354,27866,28378,27355,27867,28379,27356,27868,28380,27357,
+    27869,28381,27358,27870,28382,27359,27871,28383,27360,27872,28384,27361,27873,28385,27362,27874,28386,27363,27875,28387,
+    27364,27876,28388,27365,27877,28389,27366,27878,28390,27367,27879,28391,27368,27880,28392,27369,27881,28393,27370,27882,
+    28394,27371,27883,28395,27372,27884,28396,27373,27885,28397,27374,27886,28398,27375,27887,28399,27376,27888,28400,28911,
+    28912,27889,28401,28913,29423,29424,29425,29936,29937,28914,29426,29938,30449,30450,29427,29939,30451,30961,30962,30963,
+    31474,31475,30452,30964,31476,31987,31988,30965,31477,31989,32499,32500,32501,33012,33013,31990,32502,33014,33524,33525,
+    33526,34036,34037,34038,34548,34549,34550,35060,35061,35062,35572,35573,35574,36084,36085,36086,36596,36597,36598,37108,
+    37109,37110,37620,37621,37622,38132,38133,38134,38644,38645,38646,39156,39157,39158,39668,39669,39670,40180,40181,40182,
+    40692,40693,40694,41204,41205,41206,41716,41717,41718,41203,41715,42227,42228,42229,42739,42740,42741,42226,42738,43250,
+    43251,43252,43762,43763,43764,43249,43761,44273,44274,44275,43760,44272,44784,44785,44786,45296,45297,45298,44783,45295,
+    45807,45808,45809,46319,46320,46321,45806,46318,46830,46831,46832,45805,46317,46829,45804,46316,46828,45803,46315,46827,
+    45802,46314,46826,45801,46313,46825,45800,46312,46824,45799,46311,46823,45798,46310,46822,45797,46309,46821,45796,46308,
+    46820,45795,46307,46819,45794,46306,46818,45793,46305,46817,45792,46304,46816,45791,46303,46815,45790,46302,46814,45789,
+    46301,46813,45788,46300,46812,45787,46299,46811,45786,46298,46810,45785,46297,46809,45784,46296,46808,45783,46295,46807,
+    45782,46294,46806,45781,46293,46805,45780,46292,46804,45779,46291,46803,45778,46290,46802,45265,45777,46289,45266,45267,
+    44753,44754,44755,44240,44752,45264,44241,44242,43728,43729,43730,43215,43727,44239,43216,43217,42703,42704,42705,42190,
+    42702,43214,42191,42192,41678,41679,41680,41165,41677,42189,41166,41167,40653,40654,40655,40140,40652,41164,40141,40142,
+    8963,9475,9987,8964,9476,9988,8965,9477,9989,10499,10500,10501,11011,11012,11013,11523,11524,11525,12035,12036,
+    12037,12547,12548,12549,13059,13060,13061,13571,13572,13573,14083,14084,14085,14595,14596,14597,15107,15108,15109,15619,
+    15620,15621,16131,16132,16133,16643,16644,16645,17155,17156,17157,17667,17668,17669,18179,18180,18181,18691,18692,18693,
+    19203,19204,19205,19715,19716,19717,20227,20228,20229,20739,20740,20741,21251,21252,21253,21763,21764,21765,22275,22276,
+    22277,22787,22788,22789,23299,23300,23301,23811,23812,23813,24323,24324,24325,24835,24836,24837,25347,25348,25349,25859,
+    25860,25861,26371,26372,26373,26883,26884,26885,27395,27396,27397,27907,27908,27909,28419,28420,28421,28931,28932,28933,
+    29443,29444,29445,29955,29956,29957,30467,30468,30469,30979,30980,30981,31491,31492,31493,32003,32004,32005,32515,32516,
+    32517,33027,33028,33029,33539,33540,33541,34051,34052,34053,34563,34564,34565,35075,35076,35077,35587,35588,35589,36099,
+    36100,36101,36611,36612,36613,37123,37124,37125,37635,37636,37637,38147,38148,38149,38659,38660,38661,39171,39172,39173,
+    39683,39684,39685,40195,40196,40197,40707,40708,40709,41219,41220,41221,41731,41732,41733,42243,42244,42245,42755,42756,
+    42757,43267,43268,43269,43779,43780,43781,44291,44292,44293,44803,44804,44805,45315,45316,45317,45827,45828,45829,46339,
+    46340,46341,46851,46852,46853,14098,14610,15122,14099,14611,15123,14100,14612,15124,13587,13588,13589,14101,14613,13075,
+    13076,13077,12564,12565,12566,13078,13590,12052,12053,12054,11541,11542,11543,12055,12567,11030,11031,11032,11544,12056,
+    10518,10519,10520,10007,10008,10009,10521,11033,9495,9496,9497,8984,8985,8986,9498,10010,8987,9499,10011,8988,
+    9500,10012,8989,9501,10013,8990,9502,10014,8991,9503,10015,8992,9504,10016,8993,9505,10017,8994,9506,10018,
+    8995,9507,10019,8996,9508,10020,8997,9509,10021,8998,9510,10022,8999,9511,10023,9000,9512,10024,9001,9513,
+    10025,9002,9514,10026,9003,9515,10027,9004,9516,10028,9005,9517,10029,9006,9518,10030,9007,9519,10031,9008,
+    9520,10032,9009,9521,10033,9010,9522,10034,9011,9523,10035,9012,9524,10036,9013,9525,10037,10548,10549,9526,
+    10038,10550,11060,11061,11062,11573,11574,10551,11063,11575,12085,12086,12087,12598,12599,11576,12088,12600,13111,13112,
+    12089,12601,13113,13623,13624,13625,14136,14137,13114,13626,14138,14648,14649,14650,15161,15162,14139,14651,15163,15673,
+    15674,15675,16185,16186,16187,16697,16698,16699,17209,17210,17211,17721,17722,17723,18233,18234,18235,18745,18746,18747,
+    19257,19258,19259,19769,19770,19771,20281,20282,20283,20793,20794,20795,21305,21306,21307,21817,21818,21819,22329,22330,
+    22331,22841,22842,22843,23353,23354,23355,23865,23866,23867,24377,24378,24379,24889,24890,24891,25401,25402,25403,25913,
+    25914,25915,26425,26426,26427,26937,26938,26939,27449,27450,27451,27961,27962,27963,28473,28474,28475,28985,28986,28987,
+    29497,29498,29499,30009,30010,30011,30521,30522,30523,31033,31034,31035,31545,31546,31547,32057,32058,32059,32569,32570,
+    32571,33081,33082,33083,33593,33594,33595,34105,34106,34107,34617,34618,34619,35129,35130,35131,35641,35642,35643,36153,
+    36154,36155,36665,36666,36667,37177,37178,37179,37689,37690,37691,38201,38202,38203,38713,38714,38715,39225,39226,39227,
+    39737,39738,39739,40249,40250,40251,40761,40762,40763,41273,41274,41275,41785,41786,41787,41272,41784,42296,42297,42298,
+    42808,42809,42810,42295,42807,43319,43320,43321,43831,43832,43833,43318,43830,44342,44343,44344,43829,44341,44853,44854,
+    44855,45365,45366,45367,44852,45364,45876,45877,45878,46388,46389,46390,45875,46387,46899,46900,46901,45874,46386,46898,
+    45873,46385,46897,45872,46384,46896,45871,46383,46895,45870,46382,46894,45869,46381,46893,45868,46380,46892,45867,46379,
+    46891,45866,46378,46890,45865,46377,46889,45864,46376,46888,45863,46375,46887,45862,46374,46886,45861,46373,46885,45860,
+    46372,46884,45859,46371,46883,45858,46370,46882,45857,46369,46881,45856,46368,46880,45855,46367,46879,45854,46366,46878,
+    45853,46365,46877,45852,46364,46876,45851,46363,46875,45850,46362,46874,45849,46361,46873,45848,46360,46872,45335,45847,
+    46359,45336,45337,44823,44824,44825,44310,44822,45334,44311,44312,43798,43799,43800,43285,43797,44309,43286,43287,42772,
+    43284,43796,42773,42774,42260,42261,42262,41747,42259,42771,41748,41749,41235,41236,41237,40722,41234,41746,40723,40724,
+    40210,40211,40212,39698,39699,39700,39186,39187,39188,38674,38675,38676,38162,38163,38164,37650,37651,37652,37138,37139,
+    37140,36626,36627,36628,36114,36115,36116,35602,35603,35604,35090,35091,35092,34578,34579,34580,34066,34067,34068,33554,
+    33555,33556,33042,33043,33044,32530,32531,32532,32018,32019,32020,31506,31507,31508,30994,30995,30996,30482,30483,30484,
+    29970,29971,29972,29458,29459,29460,28946,28947,28948,28434,28435,28436,27922,27923,27924,27410,27411,27412,26898,26899,
+    26900,26386,26387,26388,25874,25875,25876,25362,25363,25364,24850,24851,24852,24338,24339,24340,23826,23827,23828,23314,
+    23315,23316,22802,22803,22804,22290,22291,22292,21778,21779,21780,21266,21267,21268,20754,20755,20756,20242,20243,20244,
+    19730,19731,19732,19218,19219,19220,18706,18707,18708,18194,18195,18196,17682,17683,17684,17170,17171,17172,16658,16659,
+    16660,16146,16147,16148,15634,15635,15636,45896,46408,46920,45897,46409,46921,45898,46410,46922,45384,45385,45386,44872,
+    44873,44874,44360,44361,44362,43848,43849,43850,43336,43337,43338,42824,42825,42826,42312,42313,42314,41800,41801,41802,
+    41288,41289,41290,40776,40777,40778,40264,40265,40266,39752,39753,39754,39240,39241,39242,38728,38729,38730,38216,38217,
+    38218,37704,37705,37706,37192,37193,37194,36680,36681,36682,36168,36169,36170,35656,35657,35658,35144,35145,35146,34632,
+    34633,34634,34120,34121,34122,33608,33609,33610,33096,33097,33098,32584,32585,32586,32072,32073,32074,31560,31561,31562,
+    31048,31049,31050,30536,30537,30538,30024,30025,30026,29512,29513,29514,29000,29001,29002,28488,28489,28490,27976,27977,
+    27978,27464,27465,27466,26952,26953,26954,26440,26441,26442,25928,25929,25930,25416,25417,25418,24904,24905,24906,24392,
+    24393,24394,23880,23881,23882,23368,23369,23370,22856,22857,22858,22344,22345,22346,21832,21833,21834,21320,21321,21322,
+    20808,20809,20810,20296,20297,20298,19784,19785,19786,19272,19273,19274,18760,18761,18762,18248,18249,18250,17736,17737,
+    17738,17224,17225,17226,16712,16713,16714,16200,16201,16202,15688,15689,15690,15176,15177,15178,14664,14665,14666,14152,
+    14153,14154,13640,13641,13642,13128,13129,13130,12616,12617,12618,12104,12105,12106,11592,11593,11594,11080,11081,11082,
+    10568,10569,10570,10056,10057,10058,9544,9545,9546,9032,9033,9034,9547,10059,10571,11083,11595,10572,11084,11596,
+    12107,12108,12619,12620,11597,12109,12621,13131,13132,13133,13644,13645,12622,13134,13646,14156,14157,14158,14669,14670,
+    13647,14159,14671,15182,15183,14160,14672,15184,15694,15695,15696,16207,16208,15185,15697,16209,16719,16720,16721,17232,
+    17233,16210,16722,17234,17744,17745,17746,18257,18258,17235,17747,18259,18769,18770,18771,19282,19283,18260,18772,19284,
+    19795,19796,18773,19285,19797,20307,20308,20309,20820,20821,19798,20310,20822,21332,21333,21334,21845,21846,20823,21335,
+    21847,22357,22358,22359,22870,22871,21848,22360,22872,23382,23383,23384,23895,23896,22873,23385,23897,24408,24409,23386,
+    23898,24410,24920,24921,24922,25433,25434,24411,24923,25435,25945,25946,25947,26458,26459,25436,25948,26460,26970,26971,
+    26972,27483,27484,26461,26973,27485,27995,27996,27997,28508,28509,27486,27998,28510,29021,29022,27999,28511,29023,29533,
+    29534,29535,30046,30047,29024,29536,30048,30558,30559,30560,31071,31072,30049,30561,31073,31583,31584,31585,32096,32097,
+    31074,31586,32098,32608,32609,32610,33121,33122,32099,32611,33123,33634,33635,32612,33124,33636,34146,34147,34148,34659,
+    34660,33637,34149,34661,35171,35172,35173,35684,35685,34662,35174,35686,36196,36197,36198,36709,36710,35687,36199,36711,
+    37221,37222,37223,37734,37735,36712,37224,37736,38247,38248,37225,37737,38249,38759,38760,38761,39272,39273,38250,38762,
+    39274,39784,39785,39786,40297,40298,39275,39787,40299,40809,40810,40811,41322,41323,40300,40812,41324,41834,41835,41836,
+    42347,42348,41325,41837,42349,42860,42861,41838,42350,42862,43372,43373,43374,43885,43886,42863,43375,43887,44397,44398,
+    44399,44910,44911,43888,44400,44912,45422,45423,45424,45935,45936,44913,45425,45937,46447,46448,46449,46960,46961,45938,
+    46450,46962,45426,44914,44401,44402,43889,43890,43376,43377,43378,42864,42865,42866,42352,42353,42354,41840,41841,41842,
+    41328,41329,41330,40816,40817,40818,40304,40305,40306,39792,39793,39794,39280,39281,39282,38768,38769,38770,38256,38257,
+    38258,37744,37745,37746,37232,37233,37234,36720,36721,36722,36208,36209,36210,35696,35697,35698,35184,35185,35186,34672,
+    34673,34674,34160,34161,34162,33648,33649,33650,33136,33137,33138,32624,32625,32626,32112,32113,32114,31600,31601,31602,
+    31088,31089,31090,30576,30577,30578,30064,30065,30066,29552,29553,29554,29040,29041,29042,28528,28529,28530,28016,28017,
+    28018,27504,27505,27506,26992,26993,26994,26480,26481,26482,25968,25969,25970,25456,25457,25458,24944,24945,24946,24432,
+    24433,24434,23920,23921,23922,23408,23409,23410,22896,22897,22898,22384,22385,22386,21872,21873,21874,21360,21361,21362,
+    20848,20849,20850,20336,20337,20338,19824,19825,19826,19312,19313,19314,18800,18801,18802,18288,18289,18290,17776,17777,
+    17778,17264,17265,17266,16752,16753,16754,16240,16241,16242,15728,15729,15730,15216,15217,15218,14704,14705,14706,14192,
+    14193,14194,13680,13681,13682,13168,13169,13170,12656,12657,12658,12144,12145,12146,11632,11633,11634,11120,11121,11122,
+    10608,10609,10610,10096,10097,10098,9584,9585,9586,9072,9073,9074,14759,15271,15783,14760,15272,15784,14761,15273,
+    15785,14246,14758,15270,14247,14248,13734,13735,13736,13221,13733,14245,13222,13223,12709,12710,12711,12196,12708,13220,
+    12197,12198,11684,11685,11686,11171,11683,12195,11172,11173,10659,10660,10661,10146,10658,11170,10147,10148,9634,9635,
+    9636,9121,9633,10145,9122,9123,9120,9632,10144,9119,9631,10143,9118,9630,10142,9117,9629,10141,9116,9628,
+    10140,9115,9627,10139,9114,9626,10138,9113,9625,10137,9112,9624,10136,9111,9623,10135,9110,9622,10134,9109,
+    9621,10133,9108,9620,10132,9107,9619,10131,9106,9618,10130,9105,9617,10129,9104,9616,10128,9103,9615,10127,
+    9102,9614,10126,9101,9613,10125,9100,9612,10124,9099,9611,10123,9098,9610,10122,9097,9609,10121,9096,9608,
+    10120,9095,9607,10119,9094,9606,10118,9093,9605,10117,9604,10116,10628,10629,10630,11140,11141,11142,10627,11139,
+    11651,11652,11653,12163,12164,12165,11650,12162,12674,12675,12676,13186,13187,13188,12673,13185,13697,13698,13699,14209,
+    14210,14211,13696,14208,14720,14721,14722,15232,15233,15234,14719,15231,15743,15744,15745,16255,16256,16257,16767,16768,
+    16769,17279,17280,17281,17791,17792,17793,18303,18304,18305,18815,18816,18817,19327,19328,19329,19839,19840,19841,20351,
+    20352,20353,20863,20864,20865,21375,21376,21377,21887,21888,21889,22399,22400,22401,22911,22912,22913,23423,23424,23425,
+    23935,23936,23937,24448,24449,23426,23938,24450,24960,24961,24962,25473,25474,24451,24963,25475,25986,25987,24964,25476,
+    25988,26498,26499,26500,27011,27012,25989,26501,27013,27524,27525,26502,27014,27526,28036,28037,28038,28549,28550,27527,
+    28039,28551,27528,28040,28552,27529,28041,28553,27530,28042,28554,27531,28043,28555,27532,28044,28556,27533,28045,28557,
+    27534,28046,28558,27535,28047,28559,27536,28048,28560,27537,28049,28561,27538,28050,28562,27539,28051,28563,27540,28052,
+    28564,27541,28053,28565,27542,28054,28566,27543,28055,28567,27544,28056,28568,27545,28057,28569,27546,28058,28570,27547,
+    28059,28571,27548,28060,28572,27549,28061,28573,27550,28062,28574,27551,28063,28575,27552,28064,28576,27553,28065,28577,
+    27554,28066,28578,27555,28067,28579,29090,29091,28068,28580,29092,29602,29603,29604,30115,30116,29093,29605,30117,30628,
+    30629,29606,30118,30630,31140,31141,31142,31653,31654,30631,31143,31655,32166,32167,31144,31656,32168,32678,32679,32680,
+    33191,33192,32169,32681,33193,33703,33704,33705,34215,34216,34217,34727,34728,34729,35239,35240,35241,35751,35752,35753,
+    36263,36264,36265,36775,36776,36777,37287,37288,37289,37799,37800,37801,38311,38312,38313,38823,38824,38825,39335,39336,
+    39337,39847,39848,39849,40359,40360,40361,40871,40872,40873,41383,41384,41385,41895,41896,41897,41382,41894,42406,42407,
+    42408,42918,42919,42920,42405,42917,43429,43430,43431,43941,43942,43943,43428,43940,44452,44453,44454,43939,44451,44963,
+    44964,44965,45475,45476,45477,44962,45474,45986,45987,45988,46498,46499,46500,45985,46497,47009,47010,47011,45984,46496,
+    47008,45983,46495,47007,45982,46494,47006,45981,46493,47005,45980,46492,47004,45979,46491,47003,45978,46490,47002,45977,
+    46489,47001,45976,46488,47000,45975,46487,46999,45974,46486,46998,45973,46485,46997,45972,46484,46996,45971,46483,46995,
+    45970,46482,46994,45969,46481,46993,45968,46480,46992,45967,46479,46991,45966,46478,46990,45965,46477,46989,45964,46476,
+    46988,45963,46475,46987,45962,46474,46986,45961,46473,46985,45960,46472,46984,45959,46471,46983,45958,46470,46982,45957,
+    46469,46981,45444,45956,46468,45445,45446,44932,44933,44934,44419,44931,45443,44420,44421,43907,43908,43909,43394,43906,
+    44418,43395,43396,42882,42883,42884,42369,42881,43393,42370,42371,41857,41858,41859,41344,41856,42368,41345,41346,40832,
+    40833,40834,40319,40831,41343,40320,40321,
+};
+enum { TL_X = 22, TL_Y = 17, TL_DY = 10, TL_W = 405, TL_H = 75, TL_STEP = 5, TL_DRAW = 48 };   // its box in the pane; a step 32 ms; drawn in 48 steps
+static_assert((int)TL_W * (int)TL_H <= (int)PANE_MOST, "the title's box fits the panes' buffer");
+static_assert((int)NAME_X0 >= (int)TL_X && (int)NAME_X1 <= (int)TL_X + (int)TL_W && (int)NAME_Y0 >= (int)TL_Y && (int)NAME_Y1 <= (int)TL_Y + (int)TL_H, "the letters stay in the title's box");   // v0.48 had a row outside: it wrote over pg_quiet, the page froze
+static const unsigned NAME_C = OP1F_COLOUR(210, 255, 200), NAME_DIM = OP1F_COLOUR(194, 214, 191);   // lit; dim: at 45 % over the slab
+static u32 tl_rec_n[3], tl_rec_st[3];                     // what each picture shows of it
+static u32 tl_on, tl_from, tl_at, tl_n, tl_st;             // up; since when; last seen; pixels drawn; 2 bits a letter: 0 lit, 1 dim, 2 off
+static void title_step(u32 ms, u32 where) {
+    if (lay_frames[where * 2u] || lay_frames[where * 2u + 1u]) { tl_on = tl_n = tl_st = 0; return; }
+    if (!tl_on || ms - tl_at > 500u) { tl_on = 1; tl_from = ms; }   // comes up, or the page was away: drawn again
+    tl_at = ms; tl_st = 0;
+    const u32 k = (ms - tl_from) >> TL_STEP;
+    if (k < (u32)TL_DRAW) { tl_n = (k * (((u32)NAME_PX << 8) / (u32)TL_DRAW)) >> 8; if (tl_n > (u32)NAME_PX) tl_n = NAME_PX; return; }
+    tl_n = NAME_PX;
+    const u32 q = (k - (u32)TL_DRAW) >> 1, w = q >> 4;       // 64 ms a step, 16 steps a turn
+    u32 h = (w + 1u) * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+    const u32 l = h & 15u;
+    if (l < (u32)NAME_LETTERS && ((h >> 8) >> (q & 15u) & 1u)) tl_st = (h >> 4 & 1u ? 2u : 1u) << (2u * l);
+}
+static void title_cols(void* canvas, int y0, int xa, int xb, u32 la, u32 lb) {   // columns xa..xb of its box, with the letters la..lb
+    const int w = xb - xa;
+    for (int i = 0; i < w * (int)TL_H; ++i) pane_buf[i] = (unsigned short)SLAB;
+    unsigned short* const d = pane_buf - (int)TL_Y * w - xa;   // the pane's (0, 0) seen from the buffer
+    for (u32 l = la; l < lb; ++l) {
+        const u32 st = tl_st >> (2u * l) & 3u, e = NAME_END[l] < tl_n ? NAME_END[l] : tl_n;
+        const unsigned short c = (unsigned short)(st == 1u ? NAME_DIM : NAME_C);
+        if (st < 2u) for (u32 i = l ? NAME_END[l - 1u] : 0u; i < e; ++i) { const u32 v = NAME_PATH[i]; d[(int)(v >> 9) * w + (int)(v & 511u)] = c; }
+    }
+    if (tl_n && tl_n < (u32)NAME_PX) {                      // the beam: a white spot of 4 x 4 where it draws
+        const u32 v = NAME_PATH[tl_n - 1u]; const int bx = (int)(v & 511u) - 2, by = (int)(v >> 9) - 2;
+        for (int r = by; r < by + 4; ++r) for (int k = bx; k < bx + 4; ++k) if (r >= (int)TL_Y && r < (int)TL_Y + (int)TL_H && k >= xa && k < xb) d[r * w + k] = (unsigned short)WHITE;
+    }
+    op1f_paint_block(canvas, WAVE_X + xa, y0 + TL_Y, w, TL_H, pane_buf, w, -1);
+}
+static void paint_title(void* canvas, int y0, int h) {      // the slab round its box, then its box in one block (in IT_PANE0)
+    const int x = WAVE_X + TL_X, y = y0 + TL_DY + TL_Y;
+    pbox(canvas, WAVE_X, y0, WAVE_W, TL_DY + TL_Y, SLAB); pbox(canvas, WAVE_X, y + TL_H, WAVE_W, h - TL_DY - TL_Y - TL_H, SLAB);
+    pbox(canvas, WAVE_X, y, TL_X, TL_H, SLAB); pbox(canvas, x + TL_W, y, WAVE_W - TL_X - TL_W, TL_H, SLAB);
+    pg_take(x, y, TL_W, TL_H, 0, 0x7469746cu);              // (its steps are title_update's)
+    if (pg_on()) title_cols(canvas, y0 + TL_DY, TL_X, TL_X + TL_W, 0, NAME_LETTERS);
+}
+static u32 title_update(void* canvas, u32 pic, u32 painted) {   // after the page's parts: this picture's letters that changed
+    const u32 a = tl_rec_n[pic], b = tl_n, sa = tl_rec_st[pic], sb = tl_st;
+    tl_rec_n[pic] = b; tl_rec_st[pic] = sb;
+    if (!tl_on || painted || (a == b && sa == sb)) return 0;
+    for (u32 l = 0; l < (u32)NAME_LETTERS; ++l) {
+        const u32 from = l ? NAME_END[l - 1u] : 0u, to = NAME_END[l], lo = a < b ? a : b, hi = a < b ? b : a;
+        if ((lo <= to && hi > from && a != b) || ((sa ^ sb) >> (2u * l) & 3u)) title_cols(canvas, WAVE1_Y + TL_DY, NAME_XA[l], NAME_XB[l], l, l + 1u);
+    }
+    return 1;                                             // v0.51: letters painted
+}
 static void paint_layer(void* canvas, u32 slot, u32 layer, int y0, int h, const int* m, u32 zoomed) {
     const u32 at = slot * 2u + layer, frames = lay_frames[at];
     pane_l2 = layer;                                     // v0.22: layer 2's wave in its own lilac
@@ -1434,10 +1802,11 @@ static void paint_layer(void* canvas, u32 slot, u32 layer, int y0, int h, const 
     }
     if (!frames) {
         item(IT_PANE0 + 2u * layer);                         // v0.14: the empty slab
-        pbox(canvas, WAVE_X, y0, WAVE_W, h, SLAB);
+        const int tl = tl_on && layer == 0u && h == (int)WAVE_TALL;
+        if (tl) paint_title(canvas, y0, h); else pbox(canvas, WAVE_X, y0, WAVE_W, h, SLAB);
         pbox(canvas, WAVE_X, y0, WAVE_W, 1, INK); pbox(canvas, WAVE_X, y0 + h - 1, WAVE_W, 1, INK); pbox(canvas, WAVE_X, y0, 1, h, INK); pbox(canvas, WAVE_X + WAVE_W - 1, y0, 1, h, INK);
         pbox(canvas, WAVE_X + 2, y0 + h, WAVE_W, 2, INK); pbox(canvas, WAVE_X + WAVE_W, y0 + 2, 2, h, INK);
-        centred(canvas, WAVE_X + WAVE_W / 2, y0 + h / 2 - 3, layer ? "plays layer 1" : "empty", DIM_INK, 1);
+        centred(canvas, WAVE_X + WAVE_W / 2, tl ? y0 + h - 14 : y0 + h / 2 - 3, layer ? "plays layer 1" : "empty", DIM_INK, 1);
         return;
     }
     // v0.16 (Krikor): no length or channels; the rate, after the layer's VOLUME, TUNE and PLAY MODE when not at their
@@ -1703,7 +2072,7 @@ static void paint_keys(void* canvas, int y, const int* m, u32 where, int can = 1
 // on red while recording), the meter M1 (with EXT / MASTER: -36..+9 dB, 4 px a dB, the stage's peak + DRIVE, red past
 // 0, the analog stages' clip point, a white tick there) and a little clock: while recording its hand turns once a second
 // with the seconds held beside it; during a Drop's import the hand shows the part done, with the percent.
-static const unsigned METER_ON = OP1F_COLOUR(0xd0, 0xd1, 0xd2), METER_BACK = OP1F_COLOUR(0x2a, 0x2a, 0x2e);
+static const unsigned METER_ON = OP1F_COLOUR(0xed, 0xea, 0x5e), METER_BACK = OP1F_COLOUR(0x28, 0x50, 0x3a);   // 2026-12-26 (Krikor): the Mirage display's colours (his video): LED yellow on its green window
 enum { MT_W = 180, MT_X = 240 - MT_W / 2,                // v0.43 (Krikor): the meter centred on the screen
        MT_LOW = -36, MT_HIGH = 9, MT_PX = 4, MT_ZERO = -MT_LOW * MT_PX, CK_X = KB_X + KBW + 8 };   // v0.44 (Krikor): the clock where VEL L D M is
 static const signed char DIAL[40][2] = {{0,3},{0,4},{0,5},{0,6},{0,7},{1,1},{1,2},{1,3},{1,7},{1,8},{1,9},{2,1},{2,9},{3,0},{3,1},{3,9},{3,10},{4,0},{4,10},{5,0},
@@ -2049,18 +2418,23 @@ enum { BAND_Y = 213, FS_BAND = 8, DIRTY_MOST = 96 };
 static const unsigned BAND = OP1F_COLOUR(12, 12, 14);       // the help line's band (graphics/freespace/mock_layout.py)
 #define fs_strip pane_buf                                    // the building laid down (565): the panes' buffer, free here
 static unsigned char fs_box[FS_H * FS_W];                  // the building now, palette indices
-static unsigned char fs_lo[2][FS_H], fs_hi[2][FS_H];        // each picture: the columns changed in a row since it was painted (hi 0: none)
+// v0.51: a third picture, kept in the pack's memory: the page as it was last painted whole. While something of the unit's
+// stands over the page (a popup), the base clears the picture each frame: the page is then put back from it and only what
+// moved is painted, as on a held picture. Its records are the pictures' own, at 2.
+enum { PICS = 3, PIC_KEPT = 2, PAGE_W = 480, PAGE_H = 224, PAGE_BYTES = PAGE_W * PAGE_H * 2 };
+static unsigned short* page_kept; static u32 skin_back;
+static unsigned char fs_lo[PICS][FS_H], fs_hi[PICS][FS_H];        // each picture: the columns changed in a row since it was painted (hi 0: none)
 static u32 skin_ready;
 static struct { u32 f, acc, ms, notes, e16, level, snd; } sk;   // the step shown (0..95), ms into it, the clock, notes seen, e (1/65536), its level 0..6;
                                                             // v0.19: render's count of sounding blocks last seen
-static PgRec pg_rec[2][IT_COUNT];
-static u32 rec_level[2], rec_valid[2], rec_sig[2];
+static PgRec pg_rec[PICS][IT_COUNT];
+static u32 rec_level[PICS], rec_valid[PICS], rec_sig[PICS];
 static int dirty[DIRTY_MOST][4], dirty_n, dirty_all;
 static u32 skin_full, skin_held, skin_said, skin_mask;     // frames drawn whole / held, for the log
 
 static void skin_start(void) {
     for (u32 i = 0; i < (u32)(FS_H * FS_W); ++i) fs_box[i] = FS_KEY[i];
-    for (u32 p = 0; p < 2u; ++p) for (u32 y = 0; y < (u32)FS_H; ++y) { fs_lo[p][y] = 255; fs_hi[p][y] = 0; }
+    for (u32 p = 0; p < (u32)PICS; ++p) for (u32 y = 0; y < (u32)FS_H; ++y) { fs_lo[p][y] = 255; fs_hi[p][y] = 0; }
     sk.f = 0; sk.acc = 0; sk.e16 = 0; sk.level = 0;
     skin_ready = 1;
 }
@@ -2072,7 +2446,7 @@ static void fs_step_to(u32 f) {
         unsigned char* d = fs_box + y * (u32)FS_W + x;
         for (u32 k = 0; k < n; ++k) d[k] = p[k];
         p += n;
-        for (u32 q = 0; q < 2u; ++q) { if (x < fs_lo[q][y]) fs_lo[q][y] = (unsigned char)x; if (x + n > fs_hi[q][y]) fs_hi[q][y] = (unsigned char)(x + n); }
+        for (u32 q = 0; q < (u32)PICS; ++q) { if (x < fs_lo[q][y]) fs_lo[q][y] = (unsigned char)x; if (x + n > fs_hi[q][y]) fs_hi[q][y] = (unsigned char)(x + n); }
     }
     sk.f = f;
 }
@@ -2081,8 +2455,11 @@ static int meets(int x0, int y0, int x1, int y1, int a0, int b0, int a1, int b1)
 static_assert((int)FS_W * (int)FS_H <= (int)PANE_MOST, "the building's box fits the panes' buffer");
 // v0.29 (proposal): each palette index of the box is a ROLE a note level (FS_TAG); the roles' colours are worked out from
 // the sound's values (fs_colours) and laid down through it
-static unsigned short fs_role[FS_ROLES], fs_role_rec[2][FS_ROLES];   // each role's colour now; what each picture shows
-static u32 fs_role_valid[2], fs_vkey = 0xffffffffu;
+static unsigned short fs_role[FS_ROLES], fs_role_rec[PICS][FS_ROLES];   // each role's colour now; what each picture shows
+// 2026-12-26 (Krikor): the centre in plain Vectrex style, one colour (green phosphor), no glow: each role's colour becomes the
+// phosphor colour at its brightness (end of fs_colours)
+enum { FS_CORE_R = 210, FS_CORE_G = 255, FS_CORE_B = 200 };
+static u32 fs_role_valid[PICS], fs_vkey = 0xffffffffu;
 static void fs_blit(void* canvas, int x0, int y0, int x1, int y1) {
     unsigned short pal[FS_PAL];
     { const unsigned char* t = FS_TAG + sk.level * (u32)FS_PAL; for (u32 i = 0; i < (u32)FS_PAL; ++i) pal[i] = fs_role[t[i]]; }
@@ -2229,6 +2606,12 @@ static void fs_colours(u32 where) {
     fs_role[FR_MODC] = aq ? red : rib;                      // the mark's centre and sides sit on a rib: rib-coloured at rest
     fs_role[FR_MODH] = aq && tq == IL_MOD_FM ? red : rib; fs_role[FR_MODV] = tq == IL_MOD_AM ? red : 0;
     fs_role[FR_MODD] = tq == IL_MOD_RING || tq == IL_MOD_SYNC ? red : 0; fs_role[FR_MODA] = tq == IL_MOD_RING ? red : 0;
+    for (u32 r = 0; r < (u32)FS_ROLES; ++r) {             // 2026-12-26 (Krikor): one colour, each role at its brightness
+        const unsigned c = fs_role[r];
+        const int R = (int)(c >> 11) << 3, G = (int)((c >> 5) & 63u) << 2, B = (int)(c & 31u) << 3;
+        const int m = R > G ? (R > B ? R : B) : (G > B ? G : B), mb = (m * 320) >> 8 > 255 ? 255 : (m * 320) >> 8;   // x 1.25: the line's core
+        fs_role[r] = m ? rgb565((FS_CORE_R * mb) >> 8, (FS_CORE_G * mb) >> 8, (FS_CORE_B * mb) >> 8) : 0;
+    }
 #undef LITC
 }
 
@@ -2247,6 +2630,7 @@ static u32 page_sig(u32 where, u32 how, u32 shift) {
     { int st = 0; op1f_param_get(&op1f_card_illusions, ASK_ENGINE, where, P_RATE, &st); k = sig_mix(k, (u32)st); }
     for (u32 i = 0; i < (u32)MORES; ++i) { int v = 0; op1f_more_get(&op1f_card_illusions, ASK_ENGINE, where, i, &v); k = sig_mix(k, (u32)v); }
     for (u32 l = 0; l < 2u; ++l) { const u32 at = where * 2u + l; k = sig_mix(k, lay_frames[at]); k = sig_mix(k, lay_st[at]); k = sig_mix(k, lay_stereo[at]); k = sig_mix(k, view_key[l]); k = sig_mix(k, view_done[l]); }
+    k = sig_mix(k, tl_on);                                 // the title
     k = sig_mix(k, imports_done); k = sig_mix(k, (u32)loop_view); k = sig_mix(k, zoom_knob);
     k = sig_mix(k, drop_target); k = sig_mix(k, (u32)drop_refused); k = sig_mix(k, pool ? 1u : 0u); k = sig_mix(k, said_memory);
     k = sig_mix(k, job.kind); k = sig_mix(k, job.pos); k = sig_mix(k, job.frames);
@@ -2263,14 +2647,41 @@ static u32 page_sig(u32 where, u32 how, u32 shift) {
     return k;
 }
 
+// a rect of the picture to the kept one (keep) or back. A picture: 480 columns of 256 pixels, x = 479 first; the kept one 224 a column
+static void page_move(unsigned short* pic, int x0, int y0, int x1, int y1, u32 keep) {
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0 & ~1; x1 = x1 > (int)PAGE_W ? (int)PAGE_W : x1; y1 = y1 > (int)PAGE_H ? (int)PAGE_H : (y1 + 1) & ~1;
+    if (x1 <= x0 || y1 <= y0) return;
+    const u32 n = (u32)(y1 - y0) >> 1;                     // two pixels a word
+    for (int x = x0; x < x1; ++x) {
+        u32* a = (u32*)(pic + ((int)PAGE_W - 1 - x) * 256 + y0); u32* k = (u32*)(page_kept + x * (int)PAGE_H + y0);
+        u32* d = keep ? k : a; const u32* s = keep ? a : k;
+#ifdef __bfin__
+        u32 w;
+        __asm__ __volatile__("I0 = %1; %2 = [I0++];\n\tLSETUP (1f, 1f) LC0 = %3;\n1:\tMNOP || [%0++] = %2 || %2 = [I0++];" : "+&a"(d), "+&a"(s), "=&d"(w) : "a"(n) : "I0", "LC0", "LT0", "LB0", "ASTAT", "memory");
+#else
+        for (u32 i = 0; i < n; ++i) d[i] = s[i];
+#endif
+    }
+}
+static void rec_copy(u32 to, u32 from) {                   // what a picture shows: its records
+    for (u32 i = 0; i < (u32)IT_COUNT; ++i) pg_rec[to][i] = pg_rec[from][i];
+    for (u32 y = 0; y < (u32)FS_H; ++y) { fs_lo[to][y] = fs_lo[from][y]; fs_hi[to][y] = fs_hi[from][y]; }
+    for (u32 r = 0; r < (u32)FS_ROLES; ++r) fs_role_rec[to][r] = fs_role_rec[from][r];
+    fs_role_valid[to] = fs_role_valid[from]; rec_level[to] = rec_level[from]; rec_sig[to] = rec_sig[from]; rec_valid[to] = rec_valid[from];
+    tl_rec_n[to] = tl_rec_n[from]; tl_rec_st[to] = tl_rec_st[from];
+}
 static void skin_frame(const Op1fFrame* now, u32 where, u32 how) {
     if (!skin_ready) skin_start();
     void* canvas = now->canvas;
     op1f_page_hold(&op1f_card_illusions, 0);
     const u32 pic = op1f_frame_picture(now) & 1u;
-    const u32 held = op1f_frame_held(now) && rec_valid[pic];
+    const u32 asked = op1f_frame_held(now) && rec_valid[pic];
     skin_step(now, where);
+    const u32 keep = !asked && page_kept && ((unsigned long)canvas & 3ul) == 0ul, back = keep && rec_valid[PIC_KEPT];   // v0.51: a cleared picture: the kept page put back first
+    if (back) { page_move((unsigned short*)canvas, 0, 0, PAGE_W, PAGE_H, 0); rec_copy(pic, PIC_KEPT); }
+    const u32 held = asked || back;
     fs_colours(where);                                     // v0.29
+    title_step(now->ms, where);
     make_view(where, 0); make_view(where, 1);              // (v0.13 made them in paint)
     panes_of(where);
     const u32 sig = page_sig(where, how, now->shift);
@@ -2308,7 +2719,7 @@ static void skin_frame(const Op1fFrame* now, u32 where, u32 how) {
     u32 mask = 0;
     if (dirty_all) { compose_out(canvas, 0, 0, 480, 224, 0); mask = (1u << IT_COUNT) - 1u; ++skin_full; }
     else {
-        ++skin_held;
+        if (back) ++skin_back; else ++skin_held;
         for (int d = 0; d < dirty_n; ++d) compose_out(canvas, dirty[d][0], dirty[d][1], dirty[d][2], dirty[d][3], 0);
         for (u32 i = 0; i < (u32)IT_COUNT; ++i) {
             const PgRec* a = &pg_rec[pic][i]; const PgRec* b = &pg_now[i];
@@ -2325,11 +2736,20 @@ static void skin_frame(const Op1fFrame* now, u32 where, u32 how) {
         pg_mode = 0;
     }
     for (u32 i = 0; i < (u32)IT_COUNT; ++i) if (mask & (1u << i)) pg_rec[pic][i] = pg_now[i];
+    const u32 letters = title_update(canvas, pic, mask & (1u << IT_PANE0));     // 2026-12-26: the title's step
     // a part not repainted keeps its record; one repainted takes what was painted (the second pass)
     rec_level[pic] = sk.level;
     for (u32 r = 0; r < (u32)FS_ROLES; ++r) fs_role_rec[pic][r] = fs_role[r];   // v0.29
     fs_role_valid[pic] = 1;
     rec_valid[pic] = 1; rec_sig[pic] = sig;
+    if (keep) {                                           // v0.51: what this frame painted, to the kept page
+        if (dirty_all) page_move((unsigned short*)canvas, 0, 0, PAGE_W, PAGE_H, 1);
+        else {
+            for (int d = 0; d < dirty_n; ++d) page_move((unsigned short*)canvas, dirty[d][0], dirty[d][1], dirty[d][2], dirty[d][3], 1);
+            if (letters) page_move((unsigned short*)canvas, WAVE_X + TL_X, WAVE1_Y + TL_DY + TL_Y, WAVE_X + TL_X + TL_W, WAVE1_Y + TL_DY + TL_Y + TL_H, 1);
+        }
+        rec_copy(PIC_KEPT, pic);
+    }
 }
 
 // LOOP: the knobs move layer 1's loop start and end and layer 2's; EDIT: the layers' start and end. Without shift a page
@@ -2643,6 +3063,11 @@ extern "C" void illusions_changed(unsigned where, unsigned which, unsigned how) 
     if (where != (unsigned)OP1F_KEEP_SYNTH || which >= (unsigned)SLOTS || how > 31u) return;
     kept_told[which] |= 1u << how;
 }
+// v0.53 (Krikor): the guard: a saved preset's name stays taken after the disk mode, so that no later save of the day is written over it.
+static int same_text(const char* a, const char* b);          // (both stand further down)
+static void put_text(char* t, u32* k, const char* s);
+#define CARD (&op1f_card_illusions)
+#include "il2_guard.h"
 static void files_told(const Op1fFrame* now) {
     const u32 riding = op1f_riding(&op1f_card_illusions, ASK_ENGINE), list = now->screen == (u32)LIST_SCREEN;
     for (u32 s = 0; s < (u32)SLOTS; ++s) {
@@ -2661,7 +3086,7 @@ static void files_told(const Op1fFrame* now) {
         }
         if (t & (1u << OP1F_KEPT_SAVED)) {
             fl_erase = 1;
-            if (rides) { fl_save |= bit; fl_save_wait[s] = 0; }
+            if (rides) { fl_save |= bit; fl_save_wait[s] = 0; gd_saved(); }
             op1f_log(3, LOG_FILE, __LINE__, "illusions: synth %u saved (riding illusions %s), frame %u", s + 1u, rides ? "yes" : "no", frame_count);
         }
     }
@@ -2702,7 +3127,7 @@ static void files_scan(void) {
     const u32 last = last_given();
     if (last > ill_max) ill_max = last;
     fl_scanned = 1; fl_list_dirty = 1; fl_note_dirty = 1;    // v0.41: the list (with the last number) and the note written again
-    op1f_log(3, LOG_FILE, __LINE__, "illusions: v0.41 layer files: %u file(s) in the 3 folders (illusions %u, illusions_2 %u, illusionstemp %u: %u temporary), last number given %u (temp_list.txt says %u)",
+    op1f_log(3, LOG_FILE, __LINE__, "illusions: " IL_BUILD " layer files: %u file(s) in the 3 folders (illusions %u, illusions_2 %u, illusionstemp %u: %u temporary), last number given %u (temp_list.txt says %u)",
              all, fl_count[0], fl_count[1], fl_count[2], temps_n, ill_max, last);
 }
 static u32 slot_uses(u32 riding, u32 n) {                 // a bit for each slot riding illusions whose layer is ill_ number n
@@ -2843,8 +3268,9 @@ static void files_write_note(void) {
     fl_note_dirty = 0;
 }
 static void files_frame(const Op1fFrame* now) {
-    if (!fl_scanned) { files_scan(); fl_erase = 1; if (!fl_ready_at) fl_ready_at = frame_count; }
-    if (!fl_hello) { fl_hello = 1; op1f_log(3, LOG_FILE, __LINE__, "illusions: v0.41: layer files as ill_ WAV, temporary in illusionstemp until saved, kept in illusions / illusions_2"); }
+    if (!fl_scanned) { files_scan(); gd_begin(); fl_erase = 1; if (!fl_ready_at) fl_ready_at = frame_count; }
+    else if (gd_step()) return;                            // v0.53: the presets' names, one a frame, before anything else
+    if (!fl_hello) { fl_hello = 1; op1f_log(3, LOG_FILE, __LINE__, "illusions: " IL_BUILD ": layer files as ill_ WAV, temporary in illusionstemp until saved, kept in illusions / illusions_2"); }
     const u32 riding = op1f_riding(&op1f_card_illusions, ASK_ENGINE);
     if (!fl_start_seen && frame_count - fl_ready_at < (u32)FILES_SETTLE * 5u) return;   // the slots' sounds back from the start first
     if (job.kind != JOB_NONE || drop_ticket) return;      // a load or a drop under way: its region is not settled
@@ -2901,7 +3327,7 @@ extern "C" void illusions_frame(const Op1fFrame* now) {
     }
     if (!pool) {
         u8* m = (u8*)op1f_memory(&op1f_card_illusions, ASK_MEMORY);
-        if (m) { pool = m; rec_ring = (short*)(m + (u32)(SLOTS * LAYERS) * (u32)REGION);   // v0.42: the ring past the layers
+        if (m) { pool = m; rec_ring = (short*)(m + (u32)(SLOTS * LAYERS) * (u32)REGION); page_kept = (unsigned short*)(m + (u32)(SLOTS * LAYERS) * (u32)REGION + (u32)RING_BYTES);   // v0.42: the ring past the layers
                  op1f_log(3, LOG_FILE, __LINE__, "illusions: %u layers of %u bytes ready, the recording ring of %u bytes (marks %u %u %u)", (u32)(SLOTS * LAYERS), (u32)REGION, (u32)RING_BYTES, op1f_sample_1, op1f_more_1, op1f_read_part_1); }
         else if (frame_count > 600u && !said_memory) { said_memory = 1; op1f_log(2, LOG_FILE, __LINE__, "illusions: no working memory for the layers yet"); }
     }
@@ -2941,8 +3367,8 @@ extern "C" void illusions_frame(const Op1fFrame* now) {
     }
     const u32 how = shown_how;
     if (now->page == &op1f_card_illusions && now->canvas != 0 && (how & (u32)OP1F_SHOWN_UP) && where < (u32)SLOTS) skin_frame(now, where, how);
-    if (frame_count - skin_said >= 600u && skin_full + skin_held) {   // v0.14: every ~10 s with the page up: frames drawn whole / held
-        op1f_log(3, LOG_FILE, __LINE__, "illusions: page %u frames drawn whole, %u held (hold mark %u)", skin_full, skin_held, op1f_hold_1);
-        skin_full = skin_held = 0; skin_said = frame_count;
+    if (frame_count - skin_said >= 600u && skin_full + skin_held + skin_back) {   // v0.14: every ~10 s with the page up: frames drawn whole / held
+        op1f_log(3, LOG_FILE, __LINE__, "illusions: page %u frames drawn whole, %u held (hold mark %u), %u put back from the kept page", skin_full, skin_held, op1f_hold_1, skin_back);
+        skin_full = skin_held = skin_back = 0; skin_said = frame_count;
     }
 }
