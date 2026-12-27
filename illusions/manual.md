@@ -47,10 +47,10 @@ press `orange` (any page): the drop layer, 1 or 2. Its number is boxed with DROP
 
 Hold `shift`:
 
-- `blue`: MOD, how much oscillator 2 modulates oscillator 1 (0: none)
-- `ochre`: MOD TYPE: ring, fm, am or sync
-- `grey`: WIDTH: each note takes the next place of the Mirage's stereo circuit (0: mono)
-- `orange`: OUTPUT, 0 to 24 dB
+- `shift` `blue`: MOD, how much oscillator 2 modulates oscillator 1 (0: none)
+- `shift` `ochre`: MOD TYPE: ring, fm, am or sync
+- `shift` `grey`: WIDTH: each note takes the next place of the Mirage's stereo circuit (0: mono)
+- `shift` `orange`: OUTPUT, 0 to 24 dB
 
 ## The menus
 
