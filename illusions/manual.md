@@ -40,14 +40,14 @@ press `orange` (any page): the drop layer, 1 or 2. Its number is boxed with DROP
 
 ## The main page
 
-- `blue`: FREQ, the filter's cutoff
-- `ochre`: RESO, up to just under oscillation
-- `grey`: OSC2 DETUNE, the Mirage's own: a slow beat between the two oscillators
-- `orange`: LAYER MIX (0 layer 1, 50 both, 100 layer 2)
 - `shift` `blue`: MOD, how much oscillator 2 modulates oscillator 1 (0: none)
 - `shift` `ochre`: MOD TYPE: ring, fm, am or sync
 - `shift` `grey`: WIDTH: each note takes the next place of the Mirage's stereo circuit (0: mono)
 - `shift` `orange`: OUTPUT, 0 to 24 dB
+- `blue`: FREQ, the filter's cutoff
+- `ochre`: RESO, up to just under oscillation
+- `grey`: OSC2 DETUNE, the Mirage's own: a slow beat between the two oscillators
+- `orange`: LAYER MIX (0 layer 1, 50 both, 100 layer 2)
 
 ## The menus
 
