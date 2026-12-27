@@ -49,6 +49,8 @@ press `orange` (any page): the drop layer, 1 or 2. Its number is boxed with DROP
 - `shift` `grey`: WIDTH: each note takes the next place of the Mirage's stereo circuit (0: mono)
 - `shift` `orange`: OUTPUT, 0 to 24 dB
 
+The voices differ slightly, as on the plugin: each new note takes the next of 8 (cutoff, resonance, level, start of oscillator 2), also when the same key is played again.
+
 ## The menus
 
 - `shift` + press `blue`: SAMPLING

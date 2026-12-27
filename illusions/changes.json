@@ -1,6 +1,17 @@
 {
  "changes": [
   {
+   "version": 56,
+   "date": "2026-12-27",
+   "items": [
+    "The voices are no longer copies of each other: 8 voices with slightly different cutoff, resonance, level and start of oscillator 2, as in the Illusions plugin.",
+    "Each new note takes the next of the 8 and skips those still sounding, also when the same key is played again.",
+    "Saved sounds therefore sound slightly different from note to note.",
+    "WIDTH: a chord let go no longer keeps its places in the stereo field.",
+    "The controls are version 54's."
+   ]
+  },
+  {
    "version": 54,
    "date": "2026-12-27",
    "items": [
