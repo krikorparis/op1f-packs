@@ -78,7 +78,7 @@ On SAMPLING with EXT or MASTER:
 - Hold a note key: the recording runs while the key is held and stops when you let go. The key plays no note; the unit's other keys work as usual.
 - It goes into the drop layer through the same path as a drop (STEREO CUT, PATH, DRIVE, SAMPLE RATE); the layer is then as after a drop: C4 plays it at its own pitch.
 - A layer holds up to 12 seconds at the fastest SAMPLE RATE, about 40 seconds at the slowest; a longer recording stops there.
-- The strip under the waves shows the source (red while recording), a meter in the middle (the input's level plus DRIVE; red past the point where the Mirage's analog stages start to clip) and, in place of VEL L D M, a little clock with the time held. The clock also shows a drop's progress.
+- The strip under the waves shows the source (red while recording), a meter in the middle (the input's level plus DRIVE, yellow; red past the point where the Mirage's analog stages start to clip) and, in place of VEL L D M, a little clock with the time held. The clock also shows a drop's progress.
 - To record EXT without hearing it (no feedback from the mic): set the input up with `shift` + the mic button, then go to illusions (or any instrument): the OP-1 mutes the monitoring. On SAMPLING with EXT, record. The mic button pressed there turns the monitoring back on; pressed again it turns off the monitoring and also the input to the sampling.
 
 ## EDIT WS
@@ -89,7 +89,7 @@ EDIT:
 
 - `blue` START, `ochre` END, `grey` LOOP START, `orange` LOOP END
 - press `blue`: the loop on or off
-- Turned without `shift`, a loop point lands on the nearest peak or trough of the wave, where a loop joins or turns more smoothly. Hold `shift` while turning: one sample a step, with the wave zoomed (at the loop end: the loop's join), and no snapping. Turn fast for bigger steps.
+- Turned without `shift`, a loop point lands on the nearest peak or trough of the wave, where a loop joins or turns more smoothly. Hold `shift`: the wave zooms on the point of the knob last turned (at the loop end: the loop's join), and turning moves it one sample a step, with no snapping. Turn fast for bigger steps.
 
 SOUND:
 
@@ -133,21 +133,24 @@ Each layer's sample is a WAV file (8-bit, mono, at the layer's own rate: a compu
 - A drop, and the layers of a sound you load (once the sound list is closed), are temporary files in the folder `illusionstemp`, listed in its `temp_list.txt`.
 - Saving the sound keeps them: they move into `illusions`, or into `illusions_2` once `illusions` shows 64 files.
 - Loading or previewing another sound on that synth, changing its engine, or a restart erases the temporary files no sound uses: an unsaved drop is lost with the sound, as the OP-1 loses an unsaved sound.
+- `illusionstemp/guard_names.txt` lists the presets saved with illusions that day. With it, a preset saved after disk mode no longer takes the name of an earlier one of the same day and no longer writes over it.
 - Disk mode shows only the first 64 files of a folder. `illusions_2/READ_ME_file_count.txt` gives each folder's real count and how to see the other files. When both folders show 64, new files go into `illusions_2` past 64: kept and played, but not shown on the computer.
 - Sounds made before version 40 use files named `xxxx.ilm` in `illusions`; they still load, and illusions never deletes them. Load and save such a sound again to give it WAV files; once every sound you want is saved again, the `.ilm` files can be deleted on the computer.
 
 ## The screen
 
-Both layers' waves at their VOLUME, the loop tinted, its crossfade in light ochre, anything past full scale in red. In the middle, drawn in lines: a capsule tower after Tokyo's Nakagin Capsule Tower and halls after the Kyoto International Conference Center, with little people. It moves only while the sound plays, and the capsules' portholes light up with the notes.
+Both layers' waves at their VOLUME, the loop tinted, its crossfade in green, anything past full scale in red. While neither layer has a sample, the title ILLUSIONS is drawn there instead, a letter flickering now and then.
 
-The drawing also shows the sound's values:
+In the middle, drawn in green lines: a capsule tower after Tokyo's Nakagin Capsule Tower and halls after the Kyoto International Conference Center, with little people. It moves only while the sound plays, and the capsules' portholes light up with the notes.
 
-- OUTPUT: the sun, grey at 0 dB, gold to red up to 24 dB
-- FREQ: the neon sign イリュージョン on the bridge, dark when closed, bright pink when open
+The drawing also shows the sound's values, by what is lit and how brightly:
+
+- OUTPUT: the sun, dim at 0 dB, then bright, its rays growing up to 24 dB
+- FREQ: the neon sign イリュージョン on the bridge, dim when closed, bright when open
 - RESO: up to three waves from the antenna on the tall tower
-- OSC2 DETUNE: windows on the hall under the sign and rings on the pyramid, in oscillator 2's lilac
+- OSC2 DETUNE: windows on the hall under the sign and rings on the pyramid
 - LAYER MIX: the rising capsule column is layer 1, the sinking one layer 2; the one the mix leans away from dims
 - WIDTH: the podium's line lights up from the middle outwards
-- MOD: red marks on the ribs of the hall on the right: x ring, - fm, | am, / sync
+- MOD: marks on the ribs of the hall on the right: x ring, - fm, | am, / sync
 
 > illusions takes a good share of the unit's sound time: a long chord with many other packs playing may be too much.

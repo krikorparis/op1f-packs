@@ -1,6 +1,36 @@
 {
  "changes": [
   {
+   "version": 54,
+   "date": "2026-12-27",
+   "items": [
+    "After disk mode, the OP-1 could give a new preset the name of one saved earlier the same day, and write over it.",
+    "illusions now keeps the names of its saved presets taken. It covers presets saved with illusions from this version on.",
+    "The names are kept in illusionstemp/guard_names.txt. The sound and the controls are version 52's."
+   ]
+  },
+  {
+   "version": 52,
+   "date": "2026-12-26",
+   "items": [
+    "Lighter on the unit: a chord takes less of its sound time, and a drop or a recording ends faster. More of the pack is now written by hand in Blackfin assembly.",
+    "The screen stays fluid while one of the OP-1's own popups stands over the page (the octave keys, for example).",
+    "At a few high RESO settings, a sound without a loop left an inaudible murmur that never ended and kept using the unit: it now ends.",
+    "The sound and the controls are version 49's. The pack asks for about 215 KB more memory."
+   ]
+  },
+  {
+   "version": 49,
+   "date": "2026-12-26",
+   "items": [
+    "The scene in the middle is now drawn in one colour, green like an old vector screen: the values it shows are read by their brightness.",
+    "The waves and the loop's crossfade are in the same greens; past full scale is still red.",
+    "SAMPLING's level meter is yellow on dark green, red past the point where the analog stages clip.",
+    "While neither layer has a sample, the wave box shows ILLUSIONS, drawn by a beam; a letter flickers now and then. A drop or a recording replaces it.",
+    "The sound and the controls are version 46's."
+   ]
+  },
+  {
    "version": 46,
    "date": "2026-12-25",
    "items": [
