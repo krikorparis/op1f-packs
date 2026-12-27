@@ -351,7 +351,18 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
     IlVoice* v = (IlVoice*)now->state;
     u8* mem = pool;
     if (now->bytes < (u32)BLOCK_LEVEL_9 || v == 0) { for (u32 k = 0; k < 2u * (u32)FRAMES; ++k) out[k] = 0; return; }
-    if (now->events & (u32)OP1F_VOICE_FRESH) { u32* w = (u32*)v; for (u32 i = 0; i < (u32)(sizeof(IlVoice) / 4); ++i) w[i] = 0; }
+    
+#ifndef IL_SAME_VOICES
+    v->spare[5] = il_now(); il_vno = v->pan[0] & 7u;
+#else
+    il_vno = now->voice & 7u;
+#endif
+                                // v0.56: the note's character (illusions_voices.h)
+    if (now->events & (u32)OP1F_VOICE_FRESH) { u32* w = (u32*)v; for (u32 i = 0; i < (u32)(sizeof(IlVoice) / 4); ++i) w[i] = 0; 
+#ifndef IL_SAME_VOICES
+        v->spare[5] = il_now(); il_vno = 0;
+#endif
+    }
     const u32 slot = now->slot & 7u;
     render_tick = render_tick + 1u;                       // v0.22
     const int* value = now->values;
@@ -365,7 +376,11 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
     b.mod_amt = count > (u32)M_MODT ? il_clamp(more[M_MOD], 0, MOD_MOST) : 0; b.mod_type = count > (u32)M_MODT ? more[M_MODT] : 0;   // v0.18
     const LayPrep* const P = layers_of(slot, more, count, mem, v);   // v0.51
     const IlLayer* const lay = P->lay; const int own2 = (int)P->own2;
-    b.ready = lay; b.gen = P->gen; b.pre = &voice_pre[now->voice & 7u];
+    b.ready = lay; b.gen = P->gen; 
+#ifdef IL_SAME_VOICES
+    b.pre = &voice_pre[now->voice & 7u];
+#endif
+
     b.vol[0] = P->vol[0]; b.vol[1] = P->vol[1]; b.tune[0] = P->tune[0]; b.tune[1] = P->tune[1];
     if (now->events & (u32)OP1F_VOICE_BEGINS) {
         skin_notes[slot] = skin_notes[slot] + 1u;           // v0.14: the page's glow and screens
@@ -375,8 +390,14 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
             for (u32 k = 0; k < 8u; ++k, p = (p + 1u) & 7u) {
                 const IlVoice* o = place_owner[slot][p];
                 if (!o || o == v || !o->sounding || (o->pan[0] & 7u) != p) break;
+#if !defined(IL_SAME_VOICES) && !defined(NO_GONE)
+                if (v->spare[5] - o->spare[5] > (il_u32)IL_GONE) break;     // sounding when the OP-1 let it go: not any more
+#endif
             }
             v->pan[0] = p; place_owner[slot][p] = v; pan_next[slot] = (p + 1u) & 7u;
+#ifndef IL_SAME_VOICES
+            il_vno = p;
+#endif
         }
         il_begin(v, quiet[slot] ? 1 : 0, il_start_of(&lay[0]), il_start_of(&lay[1]));
         heard_track(v, slot, now->step, sn, 1); v->keys[1] = 0;   // v0.21 KEYS: the note's place, latched (v0.22: the note heard)
@@ -419,20 +440,26 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
 #ifdef IL_NO_LOW                                           // (the proofs against v0.50: its rest alone)
     b.low_lim = 0;
 #endif
+#ifndef IL_SAME_VOICES
+    b.pre = &voice_pre[il_vno];                             // kept by character: its coefficients are the character's
+#endif
     il_render(v, &b, out, FRAMES);
     {   // v0.15 (Krikor): OUTPUT, 0..+24 dB after the coupling capacitor, held at full scale (a hard limit, no soft knee)
         // (the same left and right as il_render's mono: out[2k] == out[2k + 1] when no layer is stereo)
         // 256 x 10^(dB / 20); the limit: the most |x| whose (x >> 8) x gain stays within 2^31 - 1 (a multiple of 256)
         static const int OUT_Q8[OUT_DB_MOST + 1] = {256, 287, 322, 362, 406, 455, 511, 573, 643, 722, 810, 908, 1019, 1144, 1283, 1440, 1615, 1812, 2033, 2282, 2560, 2872, 3223, 3616, 4057};
-        static const int OUT_LIM[OUT_DB_MOST + 1] = {2147483392, 1915525376, 1707315968, 1518662400, 1354078208, 1208254464, 1075843072, 959433984, 854985472, 761434624, 678710784, 605457920, 539505152, 480555776, 428492288, 381774848, 340406016, 303397120, 270415872, 240909568, 214748160, 191419136, 170572544, 152034048, 135507712};
         const int db = count > (u32)M_OUT ? il_clamp(more[M_OUT], 0, OUT_DB_MOST) : 0;
         const int w = count > (u32)M_PAN ? il_clamp(more[M_PAN], 0, PAN_MOST) : 0;   // v0.17: AUTO PAN
         const int st = (lay[0].stereo && lay[0].frames) || (lay[1].stereo && lay[1].frames);
-        if (db && st) {                                   // held first (min / max, no branch), then x >> 8 times the gain
-            const int q = OUT_Q8[db], lim = OUT_LIM[db];
+        // v0.55: the voice's own gain, after the filter, in OUTPUT's (its gain and limit kept a voice, worked out again when OUTPUT moves)
+        static int vg_key[8], vg_q[8], vg_lim[8];
+        if (vg_key[il_vno] != db + 1) { const il_u32 vq = il_vscale((il_u32)OUT_Q8[db]); vg_q[il_vno] = (int)vq; vg_lim[il_vno] = vq > 256u ? (int)(il_udiv(0x7fffffffu, vq) << 8) : 0x7fffff00; vg_key[il_vno] = db + 1; }
+        const int vq = vg_q[il_vno], any = vq != 256;
+        if (any && st) {                                   // held first (min / max, no branch), then x >> 8 times the gain
+            const int q = vq, lim = vg_lim[il_vno];
             for (u32 k = 0; k < 2u * (u32)FRAMES; ++k) { int x = out[k]; x = x > lim ? lim : x; x = x < -lim ? -lim : x; out[k] = (x >> 8) * q; }
-        } else if (db && !w) {                            // mono: both sides the same
-            const int q = OUT_Q8[db], lim = OUT_LIM[db];
+        } else if (any && !w) {                            // mono: both sides the same
+            const int q = vq, lim = vg_lim[il_vno];
 #ifdef __bfin__
             const IlOut o = {out, FRAMES, q, lim}; il_out_m(&o);   // v0.50: by hand (illusions_filt_bfin.h), the loop below
 #else
@@ -450,7 +477,7 @@ extern "C" void illusions_render(const Op1fVoiceBlock* now) {
             if (v->pan[1] != key) {
                 const int wq = (w * 10486) >> 10;             // Q10: 100 -> 1024
                 const int gl = 16384 + (((PAN_L14[place] - 16384) * wq) >> 10), gr = 16384 + (((PAN_R14[place] - 16384) * wq) >> 10);
-                const il_u32 ql = (il_u32)((OUT_Q8[db] * gl + 8192) >> 14), qr = (il_u32)((OUT_Q8[db] * gr + 8192) >> 14);
+                const il_u32 ql = il_vscale((il_u32)((OUT_Q8[db] * gl + 8192) >> 14)), qr = il_vscale((il_u32)((OUT_Q8[db] * gr + 8192) >> 14));
                 v->pan[2] = ql; v->pan[3] = qr;
                 v->pan[4] = ql > 256u ? il_udiv(0x7fffffffu, ql) << 8 : 0x7fffff00u;   // a gain under 1 needs no hold
                 v->pan[5] = qr > 256u ? il_udiv(0x7fffffffu, qr) << 8 : 0x7fffff00u;
@@ -489,7 +516,7 @@ static int turned_used[4], turned_fine_used[4];
 static volatile int turned_shift[4] IL_SYM("turned_shift");   // MAIN with shift: MOD amount, MOD TYPE, WIDTH, OUTPUT
 static int turned_shift_used[4];
 static volatile u32 turns_seen IL_SYM("turns_seen"), turns_shift_seen IL_SYM("turns_shift_seen");   // v0.5: ochre / grey / red turns on MAIN, and with shift (the log)
-#define IL_BUILD "v0.54"   // this build's own number, in the log: the same as the recipe's "version" (the build script stops if not)
+#define IL_BUILD "v0.56"   // this build's own number, in the log: the same as the recipe's "version" (the build script stops if not)
 static volatile u32 zoom_knob IL_SYM("zoom_knob") = 4;   // the knob last turned on this page, with or without shift (v0.46; EDIT: its point zoomed while shift is held), 4: none (a new page)
 // the clicks the frame acts on, counted (a click is one more)
 enum { UC_ERASE = 0, UC_LOOP = 1, UC_KEYS = 2, UC_KMOD = 3, UC_VMIX = 4, UI_CLICKS = 5 };

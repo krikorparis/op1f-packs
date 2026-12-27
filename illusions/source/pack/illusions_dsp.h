@@ -44,6 +44,7 @@
 #include "illusions_filt_tab.h"                         // v0.50: the filter's tables as its assembly reads them
 
 typedef unsigned int il_u32;
+#include "illusions_voices.h"                            // v0.55: what makes each voice its own
 
 // ---------------------------------------------------------------- small helpers
 static inline int il_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -113,8 +114,17 @@ struct IlCoef { int gm, sh, in11, km, ksh, rnd; };          // rnd: the stages' 
 // The Mirage's controls to the filter's coefficients: code 0..255 (cutoff x 2 + key tracking), res 0..40.
 static inline void il_coef(IlCoef* c, int code, int res) {
     code = il_clamp(code, 0, 255); res = il_clamp(res, 0, 40);
+#ifndef IL_SAME_VOICES
+    // v0.55 (Krikor): the voice's own cutoff (between two codes of the tables, a straight line) and resonance, as the Illusions plugin's voices
+    const int at = il_clamp((code << 8) + IL_VCUT[il_vno].a + ((IL_VCUT[il_vno].b * code) >> 8), 0, 255 << 8), f = at & 255;
+    code = at >> 8;
+    const int next = code < 255 ? code + 1 : 255, g0 = IL_GM[code], g1 = IL_GM[next] << (IL_GE[code] - IL_GE[next]);
+    c->gm = g0 + (((g1 - g0) * f) >> 8); c->sh = 3 + IL_GE[code]; c->rnd = 1 << (c->sh - 1);
+    const int k12 = ((int)IL_VKBASE[il_vno][res] * (IL_KCORR[code] + (((IL_KCORR[next] - IL_KCORR[code]) * f) >> 8))) >> 12;   // k, Q12 (0..15.8)
+#else
     c->gm = IL_GM[code]; c->sh = 3 + IL_GE[code]; c->rnd = 1 << (c->sh - 1);
     const int k12 = (IL_KBASE[res] * IL_KCORR[code]) >> 12;                 // k, Q12 (0..15.7)
+#endif
     c->in11 = 1024 + (k12 >> 2);                                             // 0.5 (1 + k), Q11: full compensation
     if (k12 <= 0) { c->km = 0; c->ksh = 0; return; }
     int ke = 0, km = k12;                                                    // k = km 2^ke / 2048, km 1024..2047
@@ -345,8 +355,13 @@ static inline void il_begin(IlVoice* v, int quiet, il_u32 start0, il_u32 start1)
     v->sounding = 1; v->gain = v->gain_to = quiet ? 0 : 32767; v->low = 0;
     v->bi = 3;                                                // the DOC's next frame starts with the note
     // v0.13: oscillator 2 halted for 4 or 5 DOC frames (5 with p = 105 / 256 = 0.41), then it starts at start1
-    v->spare[5] = v->spare[5] * 1664525u + 1013904223u;
-    v->on[1] = 0; v->spare[4] = 3u * (4u + ((v->spare[5] >> 24) < 105u ? 1u : 0u));   // in output samples (3 a frame)
+#ifndef IL_SAME_VOICES
+    il_u32& ser = il_osc2[il_vno];
+#else
+    il_u32& ser = v->spare[5];
+#endif
+    ser = ser * 1664525u + 1013904223u;
+    v->on[1] = 0; v->spare[4] = 3u * (4u + ((ser >> 24) < 105u ? 1u : 0u));   // in output samples (3 a frame)
 }
 
 // v0.4: where a note starts in a layer, and its way: BWD and PP BWD from the last frame played, backwards.

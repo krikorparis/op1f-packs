@@ -1,6 +1,13 @@
-# illusions v0.54: an Ensoniq Mirage voice as an OP-1 Field synth engine
+# illusions v0.56: an Ensoniq Mirage voice as an OP-1 Field synth engine
 
 From the Illusions plugin. Open-field level 9/10 engine, base 65 or later (more values, sample drops, `op1f_read_part`).
+
+## v0.56 (Krikor, 2026-12-27: "take the next"): the voices turn note by note: each new note takes the next of the 8 (cutoff, resonance, gain, start of oscillator 2), skipping those still sounding; before, single notes all sounded the same. WIDTH: a chord let go no longer keeps its places.
+- A note's character is the place WIDTH gives it. A voice the OP-1 has let go holds no place. Same cost. Recipe version 56. v0.55: archive/v0.55_2026-12-27/. Bench: OP1_FIELD/docs/voices_bench_2026-12-27/. On the unit 2026-12-27 (Krikor's log and recording): no error in the log; 13 single notes recorded, their levels follow the 8 in turn.
+
+## v0.55 (2026-12-27, Krikor: "modify all three versions to a new build", the plugin being "the right way"): the voices are no longer copies of each other.
+- each voice has its own filter cutoff, resonance and gain (after the filter), and its own series of oscillator 2 starts, as the voices of Krikor's Illusions plugin (values of its unit 30302, Claude's choice: Krikor's own serial could not be read). OSC2 DETUNE itself is unchanged. New file illusions_voices.h, made by Illusions_OP1/opt/voices55/gen_voices.py. Every preset sounds slightly different from voice to voice. With IL_SAME_VOICES the code gives the build before, bit for bit. Cost: about 1,240 to 1,270 cycles a voice in the simulator (7 to 8 %), under 100 with WIDTH on. NOT tested on the unit.
+- Recipe version 55. v0.54: archive/v0.54_2026-12-27/.
 
 ## v0.54 (2026-12-27, Krikor: "fix it an do version v0.54"): no firmware bytes in the pack. The guard, the sound and the pages are v0.53's.
 - Before it calls three routines of the firmware, the guard looks whether they are those of OS 1.7.3. v0.53 compared their first 16 bytes with a copy (48 firmware bytes in the pack, refused by open-field's leak check).
