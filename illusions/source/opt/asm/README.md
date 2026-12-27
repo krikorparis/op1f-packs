@@ -60,6 +60,8 @@ stack frame is v0.7's (268 bytes); the routines add their 28 bytes of saved regi
 Where a v0.8 render goes (fwd, RESO 40): filter 13.6k (106 cycles a sample), line 2.9k (68 a DOC frame), the rest of
 render (pitch, coefficients, the cut frames, the rest test) about 1.1k.
 
+(Correction, 2026-12-26: it does not. It counts none of the waits between instructions, and ADI gives 1 cycle for a 32-bit multiply on the unit's
+Blackfin+ core, not 3: docs/ASM_CHECK_v049_2026-12-26.md. Since v0.50 the assembly is written by gen_filt50.py; gen_filt.py is v0.8 to v0.49's.)
 The simulator counts the pipeline's stalls as the Blackfin has them (`micro_timing.s`): a 32-bit multiply 3 cycles,
 a taken conditional branch 8 (4 when hinted), a jump 5, loads and parallel issue free; it does not count the
 pointer-register stalls, memory waits or interrupts (the unit's base counts interrupts in a render, and USB audio
