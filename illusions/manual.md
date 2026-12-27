@@ -1,6 +1,7 @@
 # illusions
 
 An Ensoniq Mirage voice, from the Illusions plugin: two layers of 8-bit samples taken through the Mirage's sampling path, played by its DOC chip and its voice line, then its CEM3328 filter with resonance. The OP-1's envelope, play modes, effects and LFOs come after it. This is a beta by Krikor: it may change.
+A drum oriented single layer (keeping two oscillators) and a 16 wavesamples / two layers versions are coming. This is based on my ILLUSIONS plugin coming for most platform in 2027
 
 ## Put it on a sound
 
